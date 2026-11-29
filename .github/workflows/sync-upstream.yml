@@ -1,0 +1,46 @@
+# Fork only: every day, merge the newest upstream release tag (lasharor/cleanyourtv-WebOS, v*) into the custom branch.
+# On a merge conflict nothing is pushed and the run fails (GitHub emails you): resolve it locally with
+#   git fetch upstream --tags && git switch custom && git merge <tag>
+# The push uses the SYNC_TOKEN secret (fine-grained PAT, Contents + Workflows: read/write on this fork), because
+# github.token may not push commits that change files under .github/workflows/ (upstream does that regularly).
+name: Sync upstream release
+on:
+  schedule:
+    - cron: "0 6 * * *"   # 06:00 UTC, after upstream's daily release (02:00/03:00 UTC)
+  workflow_dispatch:
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  sync:
+    if: github.repository != 'lasharor/cleanyourtv-WebOS'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: custom
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+      - name: Merge the latest upstream release
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898699+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/lasharor/cleanyourtv-WebOS.git
+          git fetch upstream --tags --force --quiet
+          tag=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          if [ -z "$tag" ]; then echo "::error::No upstream release tag found"; exit 1; fi
+          if git merge-base --is-ancestor "$tag" HEAD; then
+            echo "custom already contains $tag" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if git merge --no-edit -m "Merge upstream release $tag" "$tag"; then
+            git push origin HEAD:custom
+            echo "Merged $tag into custom" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            git diff --name-only --diff-filter=U | sed 's/^/conflict: /' | tee -a "$GITHUB_STEP_SUMMARY"
+            git merge --abort
+            echo "::error::Merge conflict with $tag; merge it by hand (see the summary for the files)"
+            exit 1
+          fi
