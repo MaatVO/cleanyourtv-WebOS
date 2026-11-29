@@ -16,6 +16,14 @@ function dockIds() {
     by[a.id] = a;
   });
   var ids = cfg.dock && cfg.dock.length ? cfg.dock : DEFAULTS.dock;
+  /* the theme puts Live TV first in the dock (live.first) */
+  var lid = TH.live && TH.live.first ? liveTileId() : '';
+  if (lid && by[lid])
+    ids = [lid].concat(
+      ids.filter(function (i) {
+        return i !== lid;
+      })
+    );
   return ids
     .filter(function (i) {
       return by[i] && !isHidden(i);

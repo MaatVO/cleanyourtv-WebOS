@@ -123,9 +123,15 @@ function pointerMoved(x, y) {
 var cursorEvents = false,
   pointerShown = true,
   pointerShownAt = 0; /* when it last showed: a turn of the wheel shows it, and that notch comes a moment after (menus.js wheelHome) */
+/* html.ptr while the pointer is the user's: the :hover looks (home.css) are under it, since Chromium keeps :hover on what was under a pointer
+   that hid, and a card's button would keep its ring after a key took the focus elsewhere */
+function pointerClass(on) {
+  document.documentElement.classList.toggle('ptr', !!on);
+}
 function pointerShow(on) {
   cursorEvents = true;
   pointerShown = !!on;
+  pointerClass(on);
   if (!on) return;
   pointerShownAt = Date.now();
   pointerLive = true;
@@ -140,6 +146,7 @@ document.addEventListener('mousemove', function (ev) {
   if (cursorEvents ? !pointerShown : Date.now() - lastKey < 1500) return;
   var dy = lastMX < 0 ? 0 : ev.clientY - lastMY;
   if (!pointerMoved(ev.clientX, ev.clientY)) return;
+  pointerClass(true);
   var el = ev.target.closest ? ev.target.closest('.tile,.pill,.card-btn') : null,
     p = el && posOf(el);
   if (p) {
@@ -171,6 +178,7 @@ function pointerKeyPress(k) {
   pointerEdgeFocus = false;
   lastKey = Date.now();
   pointerLive = false;
+  pointerClass(false);
 }
 document.addEventListener('keydown', function (e) {
   var k = e.keyCode;

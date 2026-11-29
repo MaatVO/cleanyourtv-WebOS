@@ -701,8 +701,8 @@ body {
 }
 [data-theme="frosted-glass"] #dock .tile.logo,
 [data-theme="frosted-glass"] #grid .tile.logo {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0.06)),
-    rgba(var(--b), 0.36);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 45%, rgba(255, 255, 255, 0.06)), rgba(var(--b), 0.36);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.34),
     0 8px 20px rgba(0, 0, 0, 0.3);
@@ -723,8 +723,8 @@ body {
 [data-theme="frosted-glass"][data-cards="glass"] .card-ha-entity,
 [data-theme="frosted-glass"][data-cards="glass"] .card-ha-entities,
 [data-theme="frosted-glass"][data-cards="glass"] .card-ha-camera {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0.08)),
-    rgba(18, 22, 42, 0.56);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0.08)), rgba(18, 22, 42, 0.56);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.28),
     0 10px 28px rgba(0, 0, 0, 0.35);
@@ -744,8 +744,8 @@ body {
   transform: translateY(-50%) !important;
 }
 [data-theme="frosted-glass"] #toast {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.04) 48%, rgba(255, 255, 255, 0.08)),
-    rgba(22, 24, 40, 0.88);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.04) 48%, rgba(255, 255, 255, 0.08)), rgba(22, 24, 40, 0.88);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.32),
     0 14px 36px rgba(0, 0, 0, 0.45);
@@ -1595,17 +1595,24 @@ body.scenes-on {
   box-shadow: none;
   transform: scale(1.1);
 }
-/* the pointer (Magic Remote, mouse, touchpad) over a button shows the same as the focus does */
-.card-btn:hover {
+/* the pointer (Magic Remote, mouse, touchpad) over a button shows the same as the focus does, only while the pointer shows (html.ptr,
+   input.js): Chromium keeps :hover on what was under a pointer that hid */
+.ptr .card-btn:hover {
   background: rgba(255, 255, 255, 0.14);
   box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.9);
 }
-.card-btn-ring:hover {
+.ptr .card-btn-ring:hover {
   background: none;
   box-shadow: 0 0 0 4px var(--focus);
   transform: scale(1.04);
 }
-.card-btn-fill:hover {
+/* edge: a whole card as one button whose card has no box of its own: the theme's focus ring at the edge of its place, nothing over it */
+.card-btn-edge.f,
+.ptr .card-btn-edge:hover {
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 0 0 3px var(--focus);
+}
+.ptr .card-btn-fill:hover {
   background: var(--acc);
   box-shadow: none;
   transform: scale(1.1);
@@ -1693,4 +1700,91 @@ body.scenes-on {
   background: #e8f0ff;
   opacity: 0;
   transition: opacity 0.12s linear;
+}
+
+/* ---------- the Live TV tile (livetile.js): the channel watched last plays in it (theme: live.preview, live.info, live.wide) ---------- */
+#dock .tile.lvw {
+  width: var(--live-w, var(--dock-w));
+}
+/* the picture: clipped to the tile's corners by its own box, so the tile keeps its focus ring outside */
+.tile .lvbox {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  background: #000;
+  opacity: 0;
+  transition: opacity calc(0.4s * var(--spd)) ease-out;
+}
+.tile.lvon .lvbox {
+  opacity: 1;
+}
+.tile .lvbox video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.tile.lvon > img,
+.tile.lvon > .t {
+  opacity: 0;
+}
+/* the frost over a dock tile that is not focused (dock.tileFrost) would cloud the picture: it stays off while the picture shows */
+#dock .tile.lvon:not(.f)::before {
+  background: none;
+}
+/* the picture is a video plane of the TV that trails a moving tile (livetile.js): the tile does not lift or grow while it plays, its ring
+   shows the focus */
+#dock .tile.lvon.f {
+  transform: none;
+}
+/* the channel and what is on now, over the bottom of the tile (live.info) */
+.tile .lvinfo {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 34px 18px 14px;
+  /* a soft fade from the picture into the text, not a slab over it */
+  background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.55) 45%, rgba(0, 0, 0, 0.78));
+  color: #fff;
+  text-align: start;
+  pointer-events: none;
+}
+#dock .tile .lvinfo {
+  border-bottom-left-radius: var(--dock-rad);
+  border-bottom-right-radius: var(--dock-rad);
+}
+#grid .tile .lvinfo {
+  border-bottom-left-radius: var(--tile-r);
+  border-bottom-right-radius: var(--tile-r);
+}
+.tile .lvname,
+.tile .lvnow {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tile .lvname {
+  font-size: calc(20px * var(--fs));
+  font-weight: 700;
+  line-height: 1.2;
+}
+.tile .lvname::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin: 0 10px 2px 0;
+  border-radius: 50%;
+  background: #ff3b47;
+  vertical-align: middle;
+}
+.tile .lvnow {
+  margin-top: 2px;
+  font-size: calc(17px * var(--fs));
+  line-height: 1.25;
+  opacity: 0.78;
 }

@@ -144,6 +144,34 @@ run(async () => {
     r.j.devices[1].activate === true,
     "the tuner is the active input while LG's Live TV is the app in front (the green dot in the picker)"
   );
+  // the channel the tuner plays in the TV tile on Home (theme live.source tuner), named from the broadcast's id
+  {
+    let asked = null;
+    const chApps = req('apps').create({
+      config: memoryConfig({}),
+      luna: async (uri, p) => {
+        if (/utp\.broadcast\/getCurrentChannel/.test(uri)) {
+          asked = p;
+          return p.broadcastId === 'gone'
+            ? { returnValue: false, errorText: 'No resource: ' }
+            : { returnValue: true, channel: { channelName: 'Rai 1', channelNumber: '1', channelId: '1_37_1_1_163_1351_8572' } };
+        }
+        return { returnValue: true };
+      },
+      version: '1.6.0',
+      feature: () => null,
+    });
+    r = await call(chApps, '/api/tuner/current', 'POST', { bid: '00000001-aaaa-bbbb-cccc-000000000001' });
+    ok(
+      r.j.name === 'Rai 1' && r.j.num === '1' && asked.broadcastId === '00000001-aaaa-bbbb-cccc-000000000001',
+      "the TV tile's channel: its name and number, asked with the broadcast's id"
+    );
+    r = await call(chApps, '/api/tuner/current', 'POST', { bid: 'gone' });
+    ok(!!r.j.error && !r.j.name, 'a broadcast that is gone: an error, no name');
+    asked = null;
+    r = await call(chApps, '/api/tuner/current', 'POST', { bid: '"; reboot' });
+    ok(r.code === 400 && asked === null, 'an id that is not one is refused before anything is asked');
+  }
   r = await call(tunerApps, '/api/inputs/pin', 'POST', { id: 'com.webos.app.livetv', on: true });
   ok(r.j.returnValue === false, 'the tuner is not pinned to Home like an HDMI port (a top button opens it)');
   const ownLuna = async uri => {

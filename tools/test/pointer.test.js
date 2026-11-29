@@ -118,15 +118,31 @@ run(async () => {
   ok(pm.pointerMoved(546, 506) === false, 'after a button press a small move does nothing again');
 
   // ---- the pointer showing again (input.js pointerShow): where it shows comes with the next move, which focuses what is under it ----
-  const ps = { lastMX: 120, lastMY: 980, pointerLive: true, cursorEvents: false, pointerShown: true, pointerShownAt: 0 };
+  // html.ptr (the :hover looks of home.css are under it) follows the pointer: Chromium keeps :hover on what was under a pointer that hid
+  const cls = new Set(),
+    classList = { toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) };
+  const ps = {
+    lastMX: 120,
+    lastMY: 980,
+    pointerLive: true,
+    cursorEvents: false,
+    pointerShown: true,
+    pointerShownAt: 0,
+    document: { documentElement: { classList } },
+  };
   vm.createContext(ps);
-  vm.runInContext(source(inp, 'pointerShow') + ';' + source(inp, 'pointerMoved'), ps, { filename: 'pointerShow' });
+  vm.runInContext(source(inp, 'pointerClass') + ';' + source(inp, 'pointerShow') + ';' + source(inp, 'pointerMoved'), ps, {
+    filename: 'pointerShow',
+  });
   ok(typeof ps.pointerShow === 'function', 'input.js has pointerShow');
   ps.pointerLive = false; // the pointer was over the dock (120,980) and a button was pressed
   ps.pointerShow(false);
-  ok(ps.pointerShown === false && ps.cursorEvents === true, 'the pointer hides');
+  ok(ps.pointerShown === false && ps.cursorEvents === true && !cls.has('ptr'), 'the pointer hides, and the hover looks with it');
   ps.pointerShow(true);
-  ok(ps.pointerShown === true && ps.pointerShownAt > 0 && ps.pointerLive === true, 'it shows again');
+  ok(
+    ps.pointerShown === true && ps.pointerShownAt > 0 && ps.pointerLive === true && cls.has('ptr'),
+    'it shows again, with the hover looks'
+  );
   ok(
     ps.pointerMoved(960, 540) === true && ps.lastMX === 960 && ps.lastMY === 540,
     'it shows in the middle (LG G5), not where it hid: that first move focuses what is under it there'
@@ -252,17 +268,76 @@ run(async () => {
     lastKey: 0,
     pointerLive: true,
     Date: { now: () => 1234 },
+    document: { documentElement: { classList } },
   };
   vm.createContext(key);
-  vm.runInContext(source(inp, 'pointerKeyPress'), key, { filename: 'pointerKeyPress' });
+  vm.runInContext(source(inp, 'pointerClass') + ';' + source(inp, 'pointerKeyPress'), key, { filename: 'pointerKeyPress' });
+  cls.add('ptr');
   key.pointerKeyPress(40);
   ok(
-    key.pointerEdgeFocus === false && key.lastKey === 1234 && key.pointerLive === false,
-    'a remote key clears pointer edge focus and records ordinary key input'
+    key.pointerEdgeFocus === false && key.lastKey === 1234 && key.pointerLive === false && !cls.has('ptr'),
+    'a remote key clears pointer edge focus, records ordinary key input and drops the hover looks (a card button keeps no ring)'
   );
   key.pointerEdgeFocus = true;
   key.pointerKeyPress(1536);
   ok(key.pointerEdgeFocus === true, 'the pointer-show event is not treated as a remote key press');
+
+  // ---- the hover looks only while the pointer shows ----
+  ok(
+    !/(^|\n)\.card-btn[\w-]*:hover/.test(homeCss) && /\.ptr \.card-btn:hover/.test(homeCss),
+    'every :hover look of a card button is under html.ptr'
+  );
+
+  // ---- the top row in screen order (layout.js byX): a card at the left of the bar comes before it ----
+  const lay = fs.readFileSync(path.join(root, 'app', 'src', 'js', 'layout.js'), 'utf8');
+  let dirRtl = false;
+  const bx = { rtl: () => dirRtl };
+  vm.createContext(bx);
+  vm.runInContext(source(lay, 'byX'), bx, { filename: 'byX' });
+  const at = (n, left, width) => ({ n, getBoundingClientRect: () => ({ left, width }) });
+  const order = l =>
+    bx
+      .byX(l)
+      .map(e => e.n)
+      .join();
+  const bar = [at('in', 1520, 64), at('tv', 1600, 64), at('set', 1680, 64)];
+  ok(order(bar.concat([at('card', 72, 1100)])) === 'card,in,tv,set', 'a card at the left of the bar is first in the top row');
+  ok(order(bar.concat([at('hidden', 0, 0)])) === 'in,tv,set,hidden', 'something not on screen goes last');
+  dirRtl = true;
+  ok(order(bar.concat([at('card', 72, 1100)])) === 'set,tv,in,card', 'right to left: from the right');
+
+  // ---- the TV tile's picture while the dock slides (livetile.js): the video plane trails a moving tile ----
+  const lt = fs.readFileSync(path.join(root, 'app', 'src', 'js', 'livetile.js'), 'utf8');
+  const tvTile = { parentNode: {}, getBoundingClientRect: () => ({ width: 640, top: 700, bottom: 1000, left: 100, right: 740 }) };
+  let clock = 1000;
+  const lv = {
+    TH: { live: { source: 'tuner', preview: true } },
+    tiles: { 'com.webos.app.livetv': tvTile },
+    rows: [[], [tvTile], [{}]],
+    r: 1,
+    stack: [],
+    moving: null,
+    PAGER: { on: false },
+    CS: { on: false },
+    logLine: () => {},
+    setInterval: () => {},
+    document: { hidden: false, addEventListener: () => {} },
+    Date: { now: () => clock },
+  };
+  lv.window = lv;
+  vm.createContext(lv);
+  vm.runInContext(lt.replace(/\bvar LIVETILE\b/, 'LIVETILE'), lv, { filename: 'livetile.js' });
+  const L = lv.LIVETILE;
+  L.lastKey = clock;
+  ok(L.blocked() === '', 'on the dock: the tile plays');
+  lv.r = 2;
+  ok(/grid/.test(L.blocked()), 'the focus in the app grid (the dock slides away): no picture');
+  lv.r = 1;
+  clock += 100;
+  ok(/sliding/.test(L.blocked()), 'back on the dock: no picture while the dock slides back');
+  clock += L.SETTLE_MS;
+  ok(L.blocked() === '', 'once it has slid back: the picture again');
+  ok(/#dock \.tile\.lvon\.f \{\s*transform: none;/.test(homeCss), 'the playing tile does not lift or grow on focus');
 
   const focusRule = homeCss.match(/\[data-theme="moon"\] #tile-focus \{([\s\S]*?)\n\}/);
   ok(

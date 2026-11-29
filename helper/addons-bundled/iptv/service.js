@@ -653,6 +653,27 @@ async function handle(req, res, u, body) {
     pruneState();
     return json(state);
   }
+  // the channel watched last, for the Live TV tile on Home that plays it muted (theme: live.preview): its streams in order and
+  // what is on now. Only a channel that is still in the playlist; null when nothing was watched yet.
+  if (u === '/api/live/last') {
+    pruneState();
+    const k = state.recent[0],
+      c = k && playlist ? playlist.channels.find(x => x.key === k) : null;
+    if (!c) return json({ channel: null });
+    const list = epg && epg.byId[guideId(c)],
+      now = Math.floor(Date.now() / 1000),
+      p = list ? list.find(x => x[0] <= now && x[1] > now) : null;
+    return json({
+      channel: {
+        num: c.num,
+        name: c.name,
+        logo: c.logo || '',
+        key: c.key,
+        streams: [c.url].concat((c.alt || []).map(a => a.url)).slice(0, 4),
+      },
+      now: p ? { title: p[2], start: p[0], end: p[1] } : null,
+    });
+  }
   if (u === '/api/live/state' && req.method === 'POST') {
     const b = await body(req);
     return changeState(b) ? json({ returnValue: true }) : json({ error: 'bad request' }, 400);

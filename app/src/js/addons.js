@@ -166,6 +166,7 @@ var PAGER = {
     var to = PAGER.index(id),
       from = PAGER.index(PAGER.id);
     if (to < 0) return;
+    if (id && window.LIVETILE) LIVETILE.stop(); /* the page (Live TV) may need the TV's one decoder */
     var home = $('homepage'),
       old = PAGER.frame(),
       fwd = to > from;

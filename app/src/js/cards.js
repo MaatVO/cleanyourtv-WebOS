@@ -702,7 +702,7 @@ function cardButtons(el, list) {
       w: q(n.w),
       h: q(n.h),
       r: Math.max(0, Math.min(60, Number(n.r) || 0)),
-      look: n.look === 'ring' || n.look === 'fill' ? n.look : '',
+      look: n.look === 'ring' || n.look === 'fill' || n.look === 'edge' ? n.look : '',
     });
   });
   var key = JSON.stringify(ok);

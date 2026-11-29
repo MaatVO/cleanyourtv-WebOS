@@ -1,11 +1,26 @@
 /* ---------- layout ---------- */
 var TOPBAR = null;
 /* the top row of the remote again (the buttons of a card of an add-on came or went), without drawing Home anew */
+/* the top row in the order it shows from left to right (right to left in a right-to-left layout, where Left moves to the next one): a
+   theme can put a card's buttons on either side of the bar */
+function byX(list) {
+  var x = list.map(function (e, i) {
+    var b = e.getBoundingClientRect();
+    return { e: e, i: i, x: b.width ? b.left + b.width / 2 : 1e6 + i };
+  });
+  var s = rtl() ? -1 : 1;
+  x.sort(function (p, q) {
+    return p.x !== q.x ? s * (p.x - q.x) : p.i - q.i;
+  });
+  return x.map(function (p) {
+    return p.e;
+  });
+}
 function refreshTop() {
   if (!TOPBAR || !rows.length) return;
   var old = rows[r] && rows[r][c],
     was = rows[0],
-    top = TOPBAR.concat(cardTargets());
+    top = byX(TOPBAR.concat(cardTargets()));
   if (rows[1] === was) rows[1] = top;
   rows[0] = top;
   if (old && old.parentNode) {
@@ -78,7 +93,7 @@ function rebuild(animate) {
     return t;
   });
   TOPBAR = tb;
-  var top = tb.concat(cardTargets());
+  var top = byX(tb.concat(cardTargets()));
   placeShelf(d.length);
   rows = [top, d.length ? d : top];
   for (var i = 0; i < g.length; i += TH.cols) rows.push(g.slice(i, i + TH.cols));
@@ -94,6 +109,7 @@ function rebuild(animate) {
   setFocus(nr, nc, true);
   if (moving && tiles[moving]) tiles[moving].classList.add('moving');
   markRunning();
+  if (window.LIVETILE) LIVETILE.sync();
   if (animate && moving) {
     var animating = [];
     for (k in rects) {

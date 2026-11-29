@@ -1,0 +1,51 @@
+{
+  "id": "meteoclock",
+  "name": "Clock and weather",
+  "version": "1.0.0",
+  "description": "A card for Home with the time, the weather now and the next three days, from ECMWF.",
+  "about": "A card for Home that takes the place of the clock: the time and date, the temperature and sky now and the next three days at a city you choose on the TV (Customise > Top & cards > Clock and weather) or on the phone page. Now and the forecast come from ECMWF's IFS HRES (9 km), the European Centre's own high resolution model, through Open-Meteo (free, no key). The Station option can put a weather station that reports nearby (METAR, NOAA's Aviation Weather Center) in place of the model for now. Only the coordinates of the city leave the TV.",
+  "kind": "service",
+  "entry": { "service": "service.js" },
+  "permissions": ["net.fetch"],
+  "provides": ["cards"],
+  "minService": "1.6.18",
+  "cards": [
+    {
+      "id": "meteoclock",
+      "name": "Clock and weather",
+      "version": "1.0.0",
+      "description": "The time, the weather now and the next three days.",
+      "about": "The time and date, the temperature and sky now and the next three days, from ECMWF. OK on the card chooses the city.",
+      "size": "large",
+      "page": "card.html",
+      "surface": "own",
+      "settings": { "action": "settings", "title": "Clock and weather" },
+      "poll": 60,
+      "actions": [{ "name": "settings", "label": "Choose a city" }],
+      "options": [
+        { "key": "place", "kind": "place", "label": "City" },
+        {
+          "key": "unit",
+          "kind": "choice",
+          "label": "Unit",
+          "default": "c",
+          "choices": [
+            ["c", "Celsius"],
+            ["f", "Fahrenheit"]
+          ]
+        },
+        {
+          "key": "station",
+          "kind": "choice",
+          "label": "Station",
+          "default": "off",
+          "choices": [
+            ["off", "Off: ECMWF only"],
+            ["20", "Within 20 km"],
+            ["50", "Within 50 km"]
+          ]
+        }
+      ]
+    }
+  ]
+}

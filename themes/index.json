@@ -30,6 +30,13 @@
    "preview": "bloom/preview.jpg"
   },
   {
+   "id": "channels",
+   "name": "Channels",
+   "author": "MaatVO",
+   "description": "TV first: a wide TV tile plays the channel the tuner was on last; the Clock and weather card (ECMWF) sits large in the middle, in place of the clock.",
+   "preview": "channels/preview.jpg"
+  },
+  {
    "id": "cinema",
    "name": "Cinema",
    "author": "CleanYourTV",

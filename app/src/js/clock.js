@@ -105,6 +105,8 @@ function perfMark(m) {
 }
 var perfReady = false;
 function launch(id, params) {
+  /* the TV has one decoder: the Live TV tile lets it go before Live TV or an app starts */
+  if (window.LIVETILE) LIVETILE.stop();
   if (id === '__live') return LIVE.enter();
   api('/api/launch', { id: id, params: params }).then(function (x) {
     if (x && x.returnValue === false) toast(t('Could not open %s. Is it still installed?').replace('%s', title(id)), true);

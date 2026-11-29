@@ -14,6 +14,7 @@ var TH0 = {
     slots: [],
     shelfDock: null,
     dockBottom: false,
+    live: null,
   },
   TH = TH0,
   themeStrip = null /* the page strip's look and place in this theme (addons.js); null: the defaults */,
@@ -80,6 +81,7 @@ function applyTheme(t) {
     slots: t.slots || [],
     shelfDock: t.shelf || null,
     dockBottom: !!t.dockBottom,
+    live: t.live || null /* the Live TV tile (livetile.js) */,
   };
   lastTheme = t;
   /* the name follows the dock (shelf.dockAlign) only while that is on; otherwise it keeps the theme's own margin (--name-x) */
@@ -100,7 +102,9 @@ function placeShelf(n) {
   sh.style.paddingLeft = '';
   sh.style.paddingRight = '';
   if (!s || !s.dock || n < 1) return;
-  var W = n * s.w + (n - 1) * s.gap + 2 * s.pad,
+  /* a wide Live TV tile in the dock (live.wide) takes the room of that many tiles */
+  var wide = TH.live && TH.live.wide > 1 && dockIds().indexOf(liveTileId()) >= 0 ? (TH.live.wide - 1) * (s.w + s.gap) : 0,
+    W = n * s.w + (n - 1) * s.gap + 2 * s.pad + wide,
     left;
   if (s.align === 'left') left = s.x;
   else if (s.align === 'right') left = 1920 - s.x - W;
@@ -167,6 +171,8 @@ function setFocus(nr, nc, first) {
   if (first) glowNow(e);
   else glowSoon(e);
   var sh = 0;
+  /* the TV tile's picture goes before the dock slides to the grid (livetile.js) */
+  if (window.LIVETILE && r >= 2 !== LIVETILE.grid) LIVETILE.sync();
   if (TH.push) {
     /* the grid sits under the dock: focusing it scrolls everything up (the dock stops at its 'up' position) and the grid fades in */
     document.body.classList.toggle('grid-open', r >= 2);

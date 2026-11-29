@@ -155,3 +155,15 @@ Brown and amber with the glow in the accent colour.
 [![Warm](warm/preview.jpg)](warm/preview.jpg)
 
 Folder: [`warm/`](warm/)
+
+### Channels
+
+TV first: a TV tile two tiles wide at the start of the dock plays, muted, the channel LG's tuner was on last, with its number and name
+(`live.source` tuner, `live.preview`, `live.info`, `live.first`, `live.wide`); the picture rests while the focus is in the app grid, since
+the TV's video plane cannot follow the dock as it slides. The clock is hidden: its slot, centred at the top, holds the **Clock and weather**
+card of the `meteoclock` add-on (the time large in the middle, the weather now and the next three days under it, from ECMWF), which shows
+once that add-on is installed. The wallpaper is the theme's own abstract picture.
+
+[![Channels](channels/preview.jpg)](channels/preview.jpg)
+
+Folder: [`channels/`](channels/)

@@ -254,6 +254,35 @@ const SCHEMA = [
     'The weather over the scene (`effects.scenes`): while the weather says rain, drizzle, snow, fog or a thunderstorm, that falls over the photo behind Home. The weather is the one the weather card already shows; with no card at all the launcher asks for the weather of the place the TV stands, when it knows one (see `effects.sceneSun`). Nothing is drawn in dry weather.',
   ],
   [
+    'live.source',
+    'enum',
+    ['iptv', 'tuner'],
+    'iptv',
+    'Which Live TV the `live.*` settings are for: `iptv`, the Live TV page of your own playlist (its tile, Live TV); `tuner`, LG\u2019s own TV app with the antenna or cable channels (its tile, TV), on a TV that has a tuner.',
+  ],
+  [
+    'live.preview',
+    'bool',
+    null,
+    false,
+    'The Live TV tile plays the channel watched last, muted, while Home shows and the tile is on screen. It stops when Live TV, another app or a menu opens, and after a few minutes without a key press. With `live.source` `iptv` nothing plays until a channel was watched in Live TV for a few seconds; with `tuner` the TV\u2019s tuner plays the channel it was on last.',
+  ],
+  [
+    'live.info',
+    'bool',
+    null,
+    false,
+    'The Live TV tile shows the name of the channel watched last and, for `iptv`, what is on now (from the guide) over its picture.',
+  ],
+  ['live.first', 'bool', null, false, 'Live TV is always the first tile of the dock (when Live TV is on in the manager).'],
+  [
+    'live.wide',
+    'int',
+    [1, 3],
+    1,
+    'Width of the Live TV tile in the dock, in dock tiles (`dock.w`); a wide tile shows more of the picture. It still counts as one of `dock.count`.',
+  ],
+  [
     'cards.style',
     'enum',
     ['flat', 'glass'],
@@ -600,6 +629,17 @@ function resolve(t, accent) {
     wallpaper: w ? { id: t.id, file: w, dim: v['effects.wallpaperDim'] } : null,
   };
   if (v['effects.focusIcon']) out.focusIcon = true;
+  // only a theme that changes the Live TV tile carries this key, so the replies for the other themes stay as they were
+  if (v['live.preview'] || v['live.info'] || v['live.first'] || v['live.wide'] !== 1 || v['live.source'] !== 'iptv') {
+    out.live = {
+      source: v['live.source'],
+      preview: v['live.preview'],
+      info: v['live.info'],
+      first: v['live.first'],
+      wide: v['live.wide'],
+    };
+    vars['--live-w'] = px(v['live.wide'] * v['dock.w'] + (v['live.wide'] - 1) * v['dock.gap']);
+  }
   // only a theme that changes the page strip carries this key, so the replies for the other themes stay as they were
   if (SCHEMA.some(r => String(r[0]).indexOf('strip.') === 0 && v[/** @type {string} */ (r[0])] !== r[3]))
     out.strip = {

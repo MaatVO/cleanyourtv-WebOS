@@ -1,0 +1,374 @@
+/* The Clock and weather card (Chromium 68 and up: no flex gap, only transform and opacity animate). No box of its own: the time and the
+   weather are type on Home's background, held apart by thin rules, with a soft shadow that keeps them readable over a bright wallpaper.
+   The frame is padded so the focus ring at its edge (look edge) never touches the text. body.band, .column, .center, .panel: card.js layout(). */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  color: #f4f5f7;
+  font-family: "LG Smart UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+#mc {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  padding: 22px 28px;
+  display: flex;
+  flex-direction: column;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
+  transition: opacity 0.4s ease-out;
+}
+.wait #mc {
+  opacity: 0;
+}
+.ic {
+  display: block;
+  width: 1em;
+  height: 1em;
+  flex: 0 0 auto;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.3));
+}
+.top {
+  display: flex;
+  align-items: center;
+}
+.clock,
+.now,
+.msg {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+.time {
+  font-size: calc(128px * var(--fs, 1));
+  font-weight: 200;
+  line-height: 0.92;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.date {
+  margin-top: 12px;
+  font-size: calc(26px * var(--fs, 1));
+  line-height: 1.2;
+  opacity: 0.7;
+  white-space: nowrap;
+}
+.date::first-letter,
+.wd::first-letter {
+  text-transform: uppercase;
+}
+/* a thin upright rule between the parts of a line, a flat one between the top and the days */
+.sep {
+  flex: 0 0 auto;
+  width: 1px;
+  align-self: stretch;
+  margin: 10px 44px;
+  background: currentColor;
+  opacity: 0.2;
+}
+.rule {
+  flex: 0 0 auto;
+  height: 1px;
+  margin: 26px 0 22px;
+  background: currentColor;
+  opacity: 0.16;
+}
+.now {
+  display: flex;
+  align-items: center;
+}
+.now .big {
+  display: flex;
+  align-items: center;
+}
+.now .ic {
+  font-size: calc(76px * var(--fs, 1));
+}
+.now .tmp {
+  margin-left: 16px;
+  font-size: calc(76px * var(--fs, 1));
+  font-weight: 200;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.now .txt {
+  margin-left: 24px;
+  min-width: 0;
+}
+.now .cond {
+  font-size: calc(26px * var(--fs, 1));
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.now .src {
+  margin-top: 6px;
+  font-size: calc(17px * var(--fs, 1));
+  line-height: 1.2;
+  opacity: 0.5;
+  white-space: nowrap;
+}
+.days {
+  display: flex;
+}
+.day {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.day + .day {
+  margin-left: 52px;
+}
+.day .wd {
+  font-size: calc(22px * var(--fs, 1));
+  line-height: 1.2;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+.day .ic {
+  margin-left: 14px;
+  font-size: calc(40px * var(--fs, 1));
+}
+.day .hl {
+  margin-left: 12px;
+  white-space: nowrap;
+}
+.day .hi {
+  font-size: calc(28px * var(--fs, 1));
+  font-weight: 300;
+}
+.day .lo {
+  margin-left: 8px;
+  font-size: calc(22px * var(--fs, 1));
+  opacity: 0.5;
+}
+.day .cd {
+  font-size: calc(18px * var(--fs, 1));
+  opacity: 0.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.day .rn {
+  margin-left: 10px;
+  color: #8ccaff;
+  font-size: calc(17px * var(--fs, 1));
+  white-space: nowrap;
+}
+.credit {
+  margin-top: auto;
+  padding-top: 10px;
+  font-size: calc(14px * var(--fs, 1));
+  opacity: 0.36;
+  white-space: nowrap;
+}
+.msg .m1 {
+  font-size: calc(26px * var(--fs, 1));
+}
+.msg .m2 {
+  margin-top: 6px;
+  font-size: calc(19px * var(--fs, 1));
+  opacity: 0.6;
+}
+
+/* on a line (band, panel) the card is as wide as its words: the button and its ring hug them (card.js hug()) */
+.band #mc,
+.panel #mc {
+  right: auto;
+}
+/* panel at the right of the screen: everything from the right edge */
+.right #mc {
+  left: auto;
+  right: 0;
+  align-items: flex-end;
+}
+.right .top {
+  flex-direction: row-reverse;
+}
+.right .clock {
+  text-align: right;
+}
+.right .now {
+  flex-direction: row-reverse;
+}
+.right .now .txt {
+  margin-left: 0;
+  margin-right: 24px;
+  text-align: right;
+}
+.right .rule {
+  align-self: stretch;
+}
+
+/* band: one line; the time smaller, the condition under the temperature */
+.band #mc {
+  justify-content: center;
+}
+.band .time {
+  font-size: calc(92px * var(--fs, 1));
+}
+.band .date {
+  margin-top: 8px;
+  font-size: calc(22px * var(--fs, 1));
+}
+.band .sep {
+  margin: 14px 40px;
+}
+.band .now .ic,
+.band .now .tmp {
+  font-size: calc(64px * var(--fs, 1));
+}
+.band .now .txt {
+  margin-left: 20px;
+}
+.band .now .cond {
+  font-size: calc(22px * var(--fs, 1));
+}
+.band .day {
+  flex-direction: column;
+  align-items: center;
+}
+.band .day + .day {
+  margin-left: 40px;
+}
+.band .day .ic {
+  margin: 8px 0 6px;
+  font-size: calc(38px * var(--fs, 1));
+}
+.band .day .hl {
+  margin-left: 0;
+}
+.band .day .hi {
+  font-size: calc(24px * var(--fs, 1));
+}
+.band .day .lo {
+  font-size: calc(20px * var(--fs, 1));
+}
+.band .day .rn {
+  display: none;
+}
+.band .credit {
+  position: absolute;
+  right: 28px;
+  bottom: 12px;
+  padding: 0;
+}
+
+/* column: one part under the other; the days as rows: the day, the sky, the temperatures */
+.column .top {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.column .time {
+  font-size: calc(150px * var(--fs, 1));
+}
+.column .sep {
+  width: auto;
+  height: 1px;
+  align-self: stretch;
+  margin: 30px 0 28px;
+  opacity: 0.16;
+}
+.column .rule {
+  margin: 28px 0 10px;
+}
+.column .days {
+  flex-direction: column;
+}
+.column .day {
+  position: relative;
+  padding: 16px 0 16px 64px;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+.column .day + .day {
+  margin-left: 0;
+}
+.column .day .ic {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  margin: -24px 0 0;
+  font-size: calc(46px * var(--fs, 1));
+}
+.column .day .wd {
+  flex: 1 1 auto;
+  font-size: calc(24px * var(--fs, 1));
+  opacity: 0.9;
+}
+.column .day .hl {
+  margin-left: 16px;
+}
+.column .day .cd {
+  flex: 0 0 100%;
+  margin-top: 4px;
+}
+.column .day .rn {
+  position: absolute;
+  right: 0;
+  bottom: 16px;
+}
+
+/* center: the time large in the middle, the weather now and the days on one line under it */
+.center #mc {
+  align-items: center;
+  text-align: center;
+}
+.center .top {
+  flex-direction: column;
+}
+.center .time {
+  font-size: calc(168px * var(--fs, 1));
+}
+.center .date {
+  margin-top: 14px;
+}
+.center .top > .sep {
+  display: none;
+}
+.center .now {
+  margin-top: 26px;
+}
+.center .now .txt {
+  text-align: left;
+}
+.center .rule {
+  display: none;
+}
+.center .days {
+  margin-top: 26px;
+  padding-top: 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+}
+.center .credit {
+  margin-top: 14px;
+}
+
+[dir="rtl"] .now .txt {
+  margin-left: 0;
+  margin-right: 24px;
+}
+[dir="rtl"] .day + .day {
+  margin-left: 0;
+  margin-right: 52px;
+}
+[dir="rtl"] .day .ic,
+[dir="rtl"] .day .hl,
+[dir="rtl"] .day .rn {
+  margin-left: 0;
+  margin-right: 12px;
+}
+[dir="rtl"] .day .lo {
+  margin-left: 0;
+  margin-right: 8px;
+}
+.center #mc {
+  left: 50%;
+  right: auto;
+  -webkit-transform: translateX(-50%);
+  transform: translateX(-50%);
+}

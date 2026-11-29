@@ -514,6 +514,18 @@ function create(ctx) {
     if (u === '/api/inputs') return web.json(res, await inputsWithTuner());
     if (u === '/api/inputs/pin' && req.method === 'POST') return web.json(res, await pin(await body(req)));
     if (u === '/api/foreground') return web.json(res, await luna('luna://com.webos.applicationManager/getForegroundAppInfo', {}));
+    // the channel the TV's tuner plays in the TV tile on Home (the launcher's livetile.js, theme live.source tuner): asked with the id of
+    // the broadcast the tile's <video> got, as LG's own channel editor asks it. {name, num} or {error}
+    if (u === '/api/tuner/current' && req.method === 'POST') {
+      const b = await body(req);
+      if (!/^[\w.:\-]{1,80}$/.test(String(b.bid || ''))) return web.json(res, { error: 'bad id' }, 400);
+      const r = await luna('luna://com.webos.service.utp.broadcast/getCurrentChannel', { broadcastId: String(b.bid) });
+      const c = r && r.returnValue !== false && r.channel;
+      if (!c || typeof c !== 'object') return web.json(res, { error: (r && r.errorText) || 'no channel' });
+      const name = String(c.channelName || c.name || '').slice(0, 60),
+        num = String(c.channelNumber || c.displayNumber || c.majorNumber || '').slice(0, 12);
+      return web.json(res, name ? { name, num } : { error: 'no channel name', keys: Object.keys(c).slice(0, 30) });
+    }
     if (u === '/api/launch' && req.method === 'POST') {
       const b = await body(req);
       if (!/^[\w.\-]+$/.test(b.id || '')) return web.json(res, { error: 'bad id' }, 400);
@@ -557,6 +569,7 @@ function create(ctx) {
       '/api/inputs/pin',
       '/api/foreground',
       '/api/launch',
+      '/api/tuner/current',
       '/api/config',
       '/api/apps/uninstall',
       '/api/apps/stamp',

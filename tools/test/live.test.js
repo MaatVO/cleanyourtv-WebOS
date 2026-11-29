@@ -272,6 +272,25 @@ run(async () => {
       ok(!g.epg.Other && !g.epg['Nobody watches this'], 'guide, ' + label + ': channels nobody lists are left out');
     }
     {
+      // the channel watched last, for the Live TV tile on Home (theme: live.preview)
+      const ch = (await lcall('/api/live/channels')).channels,
+        tvp = ch.find(c => c[2] === 'PL: TVP 1 FHD');
+      ok((await lcall('/api/live/last')).channel === null, 'last channel: none before anything was watched');
+      await lcall('/api/live/state', 'POST', { op: 'recent', key: ch[3][6] });
+      await lcall('/api/live/state', 'POST', { op: 'recent', key: tvp[6] });
+      const last = await lcall('/api/live/last');
+      ok(
+        last.channel && last.channel.name === 'PL: TVP 1 FHD' && last.channel.streams[0] === 'http://127.0.0.1:1/a',
+        'last channel: the one watched last, with its stream'
+      );
+      ok(last.now && last.now.title === 'Wiadomosci', 'last channel: what is on now, from the guide');
+      await lcall('/api/live/state', 'POST', { op: 'recent', key: ch[3][6] });
+      ok((await lcall('/api/live/last')).now === null, 'last channel: no programme for a channel without a guide');
+      await lcall('/api/live/state', 'POST', { op: 'recent', key: 'ffffffffff' });
+      ok((await lcall('/api/live/last')).channel === null, 'last channel: a key no longer in the playlist gives nothing');
+      await lcall('/api/live/state', 'POST', { op: 'clear' });
+    }
+    {
       // text cut between two chunks, entities, a description with a line break, a programme without content, a channel on its own
       const feed = text => {
         const pt = new (require('stream').PassThrough)(),
