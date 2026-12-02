@@ -1,8 +1,9 @@
 <p align="center">
+  <a href="https://pollencode.com/t/cleanyourtv-webos"><img src="https://pollencode.com/badge/cleanyourtv-webos.svg?labelColor=101218&cacheSeconds=1800" alt="Pollen Code open tasks"></a>
   <a href="https://github.com/lasharor/cleanyourtv-WebOS/stargazers"><img src="https://img.shields.io/github/stars/lasharor/cleanyourtv-WebOS?style=flat&cacheSeconds=1800&color=ffc857&labelColor=101218" alt="Stars"></a>
   <a href="https://github.com/lasharor/cleanyourtv-WebOS/pulls?q=is%3Amerged"><img src="https://img.shields.io/github/issues-search?query=repo%3Alasharor%2Fcleanyourtv-WebOS%20is%3Apr%20is%3Amerged&style=flat&cacheSeconds=1800&color=7c6cff&labelColor=101218&label=merged%20PRs" alt="Merged PRs"></a>
   <a href="https://github.com/lasharor/cleanyourtv-WebOS/network/members"><img src="https://img.shields.io/github/forks/lasharor/cleanyourtv-WebOS?style=flat&cacheSeconds=1800&color=2fd3c0&labelColor=101218" alt="Forks"></a>
-  <a href="https://discord.gg/9hHAmCfqB"><img src="https://img.shields.io/badge/Discord-join-f5f6f8?style=flat&logo=discord&logoColor=white&labelColor=101218" alt="Discord"></a>
+  <a href=“https://discord.gg/M8bVJvUNE"><img src="https://img.shields.io/badge/Discord-join-f5f6f8?style=flat&logo=discord&logoColor=white&labelColor=101218" alt="Discord"></a>
 </p>
 
 <p align="center"><img src="assets/icon.svg" width="128" alt="CleanYourTV icon"></p>
@@ -73,7 +74,9 @@ and troubleshooting.
 
 2. **[Live TV from your own playlist](https://lasharor.github.io/cleanyourtv-WebOS/live-tv/).** Plays an M3U playlist (HLS) with a
    channel list, a programme guide (XMLTV) and number entry. With an Xtream Codes address it also has Radio, Movies and Series tabs,
-   with pause, seeking and resume for films and episodes. It does not use LG's tuner, and the project provides no channels.
+   with pause, seeking and resume for films and episodes, Continue watching, the next episode, and Replay of past programmes where the
+   provider keeps them. Audio language, subtitles, a sleep timer and a parental PIN are in the player menu. It does not
+   use LG's tuner, and the project provides no channels.
 
 3. **[An Inputs list on the Input key](https://lasharor.github.io/cleanyourtv-WebOS/input-key/).** The remote's Input button opens
    the dock apps, the HDMI inputs (with what is connected) and Live TV over the running app. Other buttons (the Netflix or Prime key,
@@ -154,7 +157,7 @@ covers the ports, the token for notifications, voice and dev builds. To report a
 
 ## Community
 
-Questions, ideas and showing off your home screen: join the [CleanYourTV Discord](https://discord.gg/9hHAmCfqB). Bugs and reports of TVs
+Questions, ideas and showing off your home screen: join the [CleanYourTV Discord](https://discord.gg/M8bVJvUNE). Bugs and reports of TVs
 that work go in the [issues](https://github.com/lasharor/cleanyourtv-WebOS/issues), so they stay findable.
 
 ---
