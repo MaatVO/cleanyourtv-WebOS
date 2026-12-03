@@ -53,7 +53,12 @@ card are small and stay single files.
 
 ## How the launcher becomes Home
 
-1. `10-cleanyourtv-home` runs at boot and starts the service.
+1. `10-cleanyourtv-home` runs at boot and starts the service. Run from `init.d` it starts itself again in the background and ends at
+   once: the Homebrew Channel clears its failsafe flag only when every boot script has ended (and 10 s more), and after LG's maintenance
+   reboot in standby (`PowerOnReason` `rebootByARRegular`) the TV goes back to standby about 60 s after it started, sometimes fully off,
+   so a slow boot script made the next start a failsafe one. `boot-unfinished` in the service folder stands in for the failsafe for the
+   takeover: it exists while a boot runs the script, and a boot that finds it (the TV went down in the middle) starts only the service
+   and keeps LG's Home until the next boot. `bootstrap.sh` runs the script in the foreground as before.
 2. `stage-home.sh` builds a directory holding the launcher plus an `appinfo.json` derived from this TV's own stock Home (saved in
    `backup/home-appinfo.orig.json` the first time), switched to the web type.
 3. `tvprofile.js` decides the way from the stock Home's kind (`homeTakeover`):
@@ -84,7 +89,10 @@ card are small and stay single files.
       file is newer than LG's Home as it came, `tvprofile.js` and `home-method` and the launcher is staged as it is (no file in `app/`
       newer than `home-overlay.staged`, which `stage-home.sh` touches, so after an update of the launcher the slow way stages it first), the stand-in is mounted
       as the first step, before the service and the five Node.js starts of the steps above, so the Home key opens LG's Home for a
-      shorter time after a boot (issue 125); the rest follows as before. `stage-home.sh` copies only the launcher files that
+      shorter time after a boot (issue 125); the rest follows as before. The mount way does the same with `home-takeover` holding
+      `mount`: under the same conditions (and with `home-overlay/appinfo.json` in place) `stage-home.sh` and `tvprofile.js` are
+      skipped and the launcher is mounted and read at once, about 2 seconds sooner on the tested TV; the boot log says `mounting
+      without staging` then. `stage-home.sh` copies only the launcher files that
       changed, so a boot does not write the launcher (with the photos of the seasons, several MB) again while the TV is still busy. The boot log says `known from an earlier boot` then, and its
       first line `boot script started` shows when the Homebrew Channel ran the script.
       LG's app manager restarts when the TV goes to standby (the remote's power key with Quick Start on). The new one does not know
@@ -99,6 +107,12 @@ card are small and stay single files.
       `bootstrap.sh verify` does the same once: when the launcher does not come up after a stand-in setup (a TV with CRIU never runs
       the stand-in, issues 72 and 84; `criu` in `tvprofile.js` records it but does not decide), it writes `home-method` `mount`, runs the boot
       script again and checks again; the rollback removes the file only if the setup wrote it.
+   `drop_airplay_crash` (in `10-cleanyourtv-home`) belongs to the rescan: `: > /tmp/cleanyourtv-rescan.stamp` comes before `rescan-home.sh`,
+   and after it (and again every 5 seconds for 15 seconds) every `RDXDErr2_LunaExecutable*` file in `/tmp/var/log/reports/librdx` that is
+   newer than the stamp and whose crash dump (gzip) has `Cmdline: /usr/palm/applications/airplay/LunaExecutable` is removed. The language
+   change makes that LG service abort; the report makes `tvpowerd` reboot (`rebootToSuspend`, `rebootByFault`) at the next power-off instead
+   of suspending (issue 302). Other reports are left. Checked on an OLED65G26LA (webOS 25): without the removal a standby of 90 s ends in a
+   cold boot, with it the TV suspends and wakes (`Suspend -> Active`).
 4. A **watchdog** (`watchdog.sh`, one per boot, started by the boot script also while LG's Home is selected) asks the service every 10
    seconds. When the service has stopped, it starts it again (also while LG's Home is back after a fallback, but not while
    `bootstrap.sh` runs), notes that in `/tmp/cleanyourtv-boot.log` and adds the log of the run that ended to

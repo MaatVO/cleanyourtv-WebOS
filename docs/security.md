@@ -51,7 +51,7 @@ you approved**, nothing else of the service. Tools that turn something off or de
 Each agent is listed in that screen's **Connected devices** menu and can be blocked, allowed or removed there, all at once with **Remove all devices**; an agent not used
 for two weeks (the default; 1 day to 1 month, or never) is removed by itself. A request that carries an `Origin` header (a web page in a
 browser) is refused, ten wrong codes or tokens lock an address out for ten minutes, and requests are limited to 60 a minute and 64 KB. It is plain
-HTTP: anyone who can watch your network can read a token, the pairing code and the page behind the QR code, so use it on a network you trust. The agent add-on's own page (port 8803, for approving sources) listens on the network the same way while you have it open, behind its code; it is a short-lived page like the other add-on pages. The per-address counters (wrong tries, requests a minute) keep at most 500 addresses. The page behind the QR code shows the code,
+HTTP: anyone who can watch your network can read a token, the pairing code and the page behind the QR code, so use it on a network you trust. The agent add-on's own page (port 8803, for approving sources) listens on the network the same way while you have it open, behind its code; it is a short-lived page like the other add-on pages. The per-address counters (wrong tries, requests a minute) keep at most 500 addresses; the 60-a-minute limit is counted per address, so agents behind one address share it. The service log notes each agent that pairs, is refused or disconnects, with its name and address, and never a token, hash or code; the Share log and `tools/diagnose.sh` mask the address like the rest. The page behind the QR code shows the code,
 not a token. Its address is short to type (`http://<tv>:8802/` and 8 letters and digits, about 40 bits); a wrong address counts as a wrong try, so ten misses shut an address out for ten minutes. Its status (`/<8 characters>/status`, while it is open) tells only the name and address of the agent that paired, when, and whether it has made a call.
 
 ## Live TV
@@ -66,6 +66,16 @@ What the provider gave (the playlist address with its key, or the portal address
 owner-only files in Live TV's folder; **Remove the playlist** deletes them, also when a download is still running. The service API
 (loopback only) gives the player the stream addresses, which can hold the user name and password. The assistant's `iptv` tool never
 answers with a stream address.
+
+**The parental PIN is a child lock, not a security boundary.** Four digits are kept as a salted SHA-256 hash in `manage.json`; five wrong
+tries in a row make the service refuse every try for a minute, and each wrong one after that another minute (the count is for the whole
+TV and starts again when the service restarts). The page of the TV does the locking: it asks for the PIN before it opens a locked
+category, plays one of its channels or opens its Replay, and the service keeps no unlock state, so anything that can reach the service
+API on the TV itself (loopback only) can read locked channels, the list of locks and the stream addresses, and the `unlocked=1` flag of
+the film search is only a request from the page. The page that can remove the PIN and unlock categories (**Manage channels and VOD**)
+asks for the PIN when one is set, in the service as well as on the TV; the manager app cannot give it and is told to use the TV. What the
+PIN does not stop: whoever has the manager app or a shell on the TV can still switch Live TV off, remove the playlist (which also deletes
+the PIN) or read the hash, and four digits are found in a moment from the hash.
 
 Everything the service asks a provider for (playlist, guide, Xtream API, portal, the check of a channel that does not play) is
 refused when it stands for the TV itself, whatever name it is written as and also after a redirect. A portal's channel is asked for

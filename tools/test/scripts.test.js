@@ -280,6 +280,121 @@ run(async () => {
     'the boot script mounts the stand-in first when an earlier boot found the way, before the service and any Node.js step, ' +
       'and not after an update of the launcher (then the slow way stages it first)'
   );
+  // the same fast start on the mount way (flutter and web Home): under the same conditions stage-home.sh and tvprofile.js are
+  // skipped, and the slow way still runs them and writes home-takeover again
+  const fastMountWay = bootSh.indexOf('FASTMOUNT=1');
+  ok(
+    fastMountWay > fastMount &&
+      fastMountWay < bootSh.indexOf('nohup node $L/helper.js') &&
+      bootSh.slice(0, fastMountWay).indexOf('node ') < 0 &&
+      /elif \[ "\$method" = mount \] && \[ -f \$L\/home-overlay\/appinfo\.json \]/.test(bootSh) &&
+      /\[ -n "\$FASTMOUNT" \] \|\| sh \$L\/stage-home\.sh/.test(bootSh) &&
+      /\[ -n "\$FAST\$FASTMOUNT" \] \|\| method=\$\(node \$L\/tvprofile\.js get homeTakeover/.test(bootSh) &&
+      /if \[ -z "\$FAST\$FASTMOUNT" \]; then\n(.*\n){1,6}.*echo "\$method \$EXE" > \$TAKEOVER/.test(bootSh),
+    'on the mount way the boot script skips staging and tvprofile.js when an earlier boot found the way and the launcher is staged ' +
+      'as it is; otherwise the slow way stages it and writes home-takeover'
+  );
+  // issue 302: the language change of rescan-home.sh makes LG's AirPlay service abort; LG's fault manager keeps that as a crash report and
+  // the next power-off reboots (rebootToSuspend) instead of suspending. The boot script removes only the AirPlay reports made after the
+  // rescan began (newer than the stamp); older ones and other programs' reports stay for LG's recovery.
+  const dropFn = /drop_airplay_crash\(\) \{\n[\s\S]*?\n\}\n/.exec(bootSh);
+  ok(
+    !!dropFn &&
+      /: > \$STAMP\n\s*if \[ ! -e \$L\/home-rescan-off \] && sh \$L\/rescan-home\.sh; then/.test(bootSh) &&
+      /stop_lg_home; drop_airplay_crash; done/.test(bootSh),
+    'the boot script stamps the start of the rescan and removes the AirPlay crash report it caused, after the rescan'
+  );
+  if (dropFn) {
+    const rdx = fs.mkdtempSync(path.join(tmp, 'rdx-')),
+      log = path.join(rdx, '..', 'rdx-boot.log'),
+      stamp = path.join(rdx, '..', 'rdx.stamp');
+    const gz = (name, cmdline, mtime) => {
+      const f = path.join(rdx, name);
+      fs.writeFileSync(f, require('zlib').gzipSync('Comm: x\nCmdline: ' + cmdline + '\nPid: 5130\n'));
+      fs.utimesSync(f, mtime, mtime);
+    };
+    const now = Date.now() / 1000;
+    fs.writeFileSync(stamp, '');
+    fs.utimesSync(stamp, now - 100, now - 100);
+    const A =
+      'RDXDErr2_LunaExecutable__Linux Crash: LunaExecutable crashes at location ^Blib^Blibc.so.6 (__libc_do_syscall+0x5) [0xf3d61ca6]____LunaExecutable.5130.oOPC6S.gz';
+    gz(A, '/usr/palm/applications/airplay/LunaExecutable', now - 50); // made after the rescan began: removed
+    gz(A.replace('5130', '4000'), '/usr/palm/applications/airplay/LunaExecutable', now - 500); // older than the stamp: stays
+    gz(A.replace('5130', '4001'), '/usr/palm/applications/other/LunaExecutable', now - 50); // another program: stays
+    gz('RDXDErr2_iconnectivity__Linux Crash: iconnectivity crashes____iconnectivity.3740.DC6ZLt', '/usr/sbin/iconnectivity', now - 50); // not a LunaExecutable: stays
+    const fn = dropFn[0].replace(/\$RDX/g, "'" + rdx + "'").replace(/\$STAMP/g, "'" + stamp + "'");
+    const res = cp.spawnSync('/bin/sh', ['-c', 'LOG="' + log + '"; ' + fn + '\ndrop_airplay_crash; drop_airplay_crash'], {
+      encoding: 'utf8',
+    });
+    const left = fs.readdirSync(rdx).sort();
+    ok(
+      res.status === 0 &&
+        left.length === 3 &&
+        !left.some(n => n.indexOf('5130') >= 0) &&
+        left.some(n => n.indexOf('4000') >= 0) &&
+        left.some(n => n.indexOf('4001') >= 0) &&
+        left.some(n => n.indexOf('iconnectivity') >= 0),
+      "only the AirPlay crash report made after the rescan began is removed; older ones and other programs' reports stay"
+    );
+    ok(/AirPlay crash report/.test(fs.readFileSync(log, 'utf8')), 'the removal is written to the boot log');
+    ok(
+      cp.spawnSync('/bin/sh', ['-c', 'LOG="' + log + '"; RDX=/nonexistent; STAMP=/nonexistent; ' + dropFn[0] + '\ndrop_airplay_crash'])
+        .status === 0,
+      'without a stamp or a report folder the function does nothing and does not fail'
+    );
+  }
+  // run from init.d the boot script starts itself again in the background and ends at once, so the Homebrew Channel clears its
+  // failsafe flag before the TV can go back to standby after LG's maintenance reboot; boot-unfinished stands in for the failsafe
+  // (a boot that went down during the takeover gives LG's Home once), and bootstrap.sh's own runs stay in the foreground
+  const bgStart = bootSh.indexOf('(CYTV_BOOT_BG=1 sh "$0" "$@" </dev/null >/dev/null 2>&1 &)');
+  ok(
+    bgStart > 0 &&
+      bgStart < fastMount &&
+      bgStart < bootSh.indexOf('nohup node $L/helper.js') &&
+      /case "\$0" in\n {2}\/var\/lib\/webosbrew\/init\.d\/\*\)\n {4}if \[ -z "\$CYTV_BOOT_BG" \]; then/.test(bootSh) &&
+      /\(CYTV_BOOT_BG=1 [^\n]*&\)\n {6}exit 0/.test(bootSh) &&
+      /if \[ -e \$GUARD \]; then\n {6}rm -f \$GUARD\n {6}SKIP=1/.test(bootSh) &&
+      /: > \$GUARD\n {6}trap 'rm -f \$GUARD' EXIT/.test(bootSh) &&
+      /if \[ -z "\$SKIP" \] && \[ ! -e \$L\/DISABLE \]/.test(bootSh) &&
+      /\[ -n "\$SKIP" \] && exit 0/.test(bootSh) &&
+      bootSh.indexOf('[ -n "$SKIP" ] && exit 0') > bootSh.indexOf('nohup node $L/helper.js') &&
+      bootSh.indexOf('[ -n "$SKIP" ] && exit 0') < bootSh.indexOf('sh $L/stage-home.sh'),
+    'from init.d the boot script runs in the background and ends at once; a boot that went down during the takeover leaves ' +
+      'boot-unfinished, and the next boot starts only the service and keeps LG Home once'
+  );
+  // the guard itself, run as the boot script runs it from init.d ($0 is the init.d path): a normal boot writes boot-unfinished and
+  // removes it when the script ends; a boot that finds it removes it and skips the takeover once; a hang-up removes it too
+  const gStart = bootSh.indexOf('GUARD=$L/boot-unfinished'),
+    gEnd = bootSh.indexOf('esac', gStart) + 4;
+  ok(gStart > 0 && gEnd > gStart, 'the boot guard block is found in the boot script');
+  const guardL = fs.mkdtempSync(path.join(tmp, 'guard-')),
+    guardState = path.join(guardL, 'boot-unfinished'),
+    guardRun = tail =>
+      cp.spawnSync(
+        'sh',
+        [
+          '-c',
+          'L=' + guardL + '; LOG=' + guardL + '/log; up() { echo 1; }; ' + bootSh.slice(gStart, gEnd) + '\n' + tail,
+          '/var/lib/webosbrew/init.d/10-cleanyourtv-home',
+        ],
+        { encoding: 'utf8', env: Object.assign({}, process.env, { CYTV_BOOT_BG: '1' }) }
+      );
+  const guardShow = 'echo "skip=$SKIP guard=$([ -e $GUARD ] && echo yes || echo no)"';
+  let g = guardRun(guardShow);
+  ok(
+    /skip= guard=yes/.test(g.stdout) && !fs.existsSync(guardState),
+    'a normal boot writes boot-unfinished and removes it when the script ends'
+  );
+  fs.writeFileSync(guardState, '');
+  g = guardRun(guardShow);
+  ok(
+    /skip=1 guard=no/.test(g.stdout) &&
+      /LG's Home this time/.test(fs.readFileSync(path.join(guardL, 'log'), 'utf8')) &&
+      !fs.existsSync(guardState),
+    'a boot that finds boot-unfinished removes it and skips the takeover once'
+  );
+  guardRun('kill -HUP $$; sleep 1');
+  ok(!fs.existsSync(guardState), 'a hang-up while the script runs removes boot-unfinished');
   // the mount way without a sam restart also stops a native Home's own program (/usr/bin/com.webos.app.home {...} on webOS 5),
   // which the "-i" pattern misses: left running it takes Home launches and the launcher does not open
   const rescanPart = bootSh.slice(bootSh.indexOf('sh $L/rescan-home.sh; then'), bootSh.indexOf('restarting sam so it reads'));
@@ -567,5 +682,177 @@ run(async () => {
         /A thing/.test(fs.readFileSync(path.join(rd, 'tmp', 'release-notes.md'), 'utf8')),
       'release.sh: the notes are written to RUNNER_TEMP, which the test points into its own folder'
     );
+  }
+  // ---- the rules of AGENTS.md rule 3 for Node 8.12 and Chromium 68, checked by tools/lint.js (ESLint, eslint.config.js) and below ----
+  // 1. Node 8: ESLint runs on a sample as the file it would be in the repository (--stdin-filename), so the files the rules apply to are
+  //    tested as well as the rules. Needs `npm install` and a Node that runs ESLint 9; without them the samples are skipped (tools/lint.js
+  //    says so too).
+  const eslintJs = path.join(root, 'node_modules', 'eslint', 'bin', 'eslint.js');
+  // all samples in one ESLint process (lintText with the file name each would have): a process per sample takes a second each
+  const lintAll = samples => {
+    const runner =
+      'const { ESLint } = require(' +
+      JSON.stringify(path.join(root, 'node_modules', 'eslint')) +
+      ');\n' +
+      "let s = '';\nprocess.stdin.on('data', d => (s += d)).on('end', async () => {\n" +
+      '  const eslint = new ESLint({ cwd: ' +
+      JSON.stringify(root) +
+      ' }), out = [];\n' +
+      '  for (const x of JSON.parse(s)) {\n' +
+      '    const r = await eslint.lintText(x.code, { filePath: x.file });\n' +
+      "    out.push(r[0].messages.filter(m => m.severity === 2).map(m => m.message).join('\\n'));\n" +
+      '  }\n  console.log(JSON.stringify(out));\n});\n';
+    const r = cp.spawnSync(process.execPath, ['-e', runner], { cwd: root, input: JSON.stringify(samples), encoding: 'utf8' });
+    try {
+      return JSON.parse(r.stdout);
+    } catch (_) {
+      return samples.map(() => 'ESLint did not run: ' + (r.stderr || '').slice(0, 300));
+    }
+  };
+  if (!fs.existsSync(eslintJs) || parseInt(process.versions.node, 10) < 18) {
+    ok(true, 'the Node 8 lint rules are checked where ESLint runs (npm install, Node 18 or newer): skipped here');
+  } else {
+    const forbidden = [
+      ['optional chaining', 'const a = b?.c;\nmodule.exports = a;\n', /Parsing error/],
+      ['??', 'const a = b ?? 1;\nmodule.exports = a;\n', /Parsing error/],
+      ['fs.rmSync', "const fs = require('fs');\nfs.rmSync('x');\n", /fs\.rmSync/],
+      ['fs.cpSync', "const fs = require('fs');\nfs.cpSync('x', 'y');\n", /fs\.cpSync/],
+      ['fs.promises', "const fs = require('fs');\nfs.promises.readFile('x');\n", /fs\.promises/],
+      ['rmSync taken out of fs', "const { rmSync } = require('fs');\nrmSync('x');\n", /That fs function/],
+      ['fs/promises', "require('fs/promises');\n", /fs\/promises/],
+      ['mkdirSync({recursive})', "const fs = require('fs');\nfs.mkdirSync('x', { recursive: true });\n", /mkdir\(\{recursive\}\)/],
+      ['crypto.randomInt', "const crypto = require('crypto');\ncrypto.randomInt(5);\n", /crypto\.randomInt/],
+      ['the global URL', "module.exports = new URL('http://x');\n", /global URL/],
+      [
+        'the timeout option of an asynchronous child process, on a line of its own',
+        "const cp = require('child_process');\ncp.execFile('x', [], {\n  encoding: 'utf8',\n  timeout: 1000,\n}, () => {});\n",
+        /timeout option/,
+      ],
+      [
+        'http.get(url, options, cb)',
+        "const http = require('http');\nhttp.get('http://x', { headers: {} }, () => {});\n",
+        /http\(s\)\.get\(url, options\)/,
+      ],
+      [
+        'https.request(url, options, cb)',
+        "const https = require('https');\nhttps.request('https://x', { method: 'POST' }, () => {});\n",
+        /http\(s\)\.get\(url, options\)/,
+      ],
+    ];
+    // each is refused in the service, in a bundled and a catalog add-on's service and in the tools (which run on Node 8 in CI)
+    const samples = [];
+    for (const where of [
+      'helper/sample.js',
+      'helper/addons-bundled/x/service.js',
+      'addons/catalog/x/service.js',
+      'tools/test/sample.test.js',
+    ])
+      for (const f of forbidden) samples.push({ file: where, code: f[1], name: 'lint refuses ' + f[0] + ' in ' + where, re: f[2] });
+    // and accepts what Node 8 has, so the rules do not cry wolf
+    const allowed = [
+      ['the URL of netcompat', "const { URL } = require('./netcompat');\nmodule.exports = new URL('http://x');\n"],
+      ['spawnSync with a timeout', "const cp = require('child_process');\ncp.spawnSync('x', [], { timeout: 1000 });\n"],
+      ['a wrapper with a timeout', "const diag = require('./diag');\ndiag.execFile('x', [], { timeout: 1000 }, () => {});\n"],
+      [
+        'http.get(url, callback) and http.get(options, callback)',
+        "const http = require('http');\nhttp.get('http://x', () => {});\nhttp.get({ host: 'x' }, () => {});\n",
+      ],
+      ['mkdirSync without an option', "const fs = require('fs');\nfs.mkdirSync('x');\n"],
+    ];
+    for (const f of allowed) samples.push({ file: 'helper/sample.js', code: f[1], name: 'lint accepts ' + f[0], re: null });
+    samples.push({
+      file: 'helper/netcompat.js',
+      code: "const crypto = require('crypto');\nmodule.exports = crypto.randomInt;\n",
+      name: 'netcompat.js, which provides the replacements, may name what Node 8 lacks',
+      re: null,
+    });
+    samples.push({
+      file: 'addons/catalog/x/src/js/page.js',
+      code: 'var a = typeof document;\nwindow.a = a;\n',
+      name: 'a page script in an add-on is not linted as a Node file',
+      re: null,
+    });
+    const found = lintAll(samples);
+    samples.forEach((x, i) => ok(x.re ? x.re.test(found[i]) : !found[i], x.name + (x.re || !found[i] ? '' : ': ' + found[i])));
+  }
+
+  // 2. Chromium 68: the page styles and scripts. git lists the files, so nothing a build leaves behind is read.
+  const tracked = ext =>
+    cp
+      .spawnSync('git', ['ls-files'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 26 })
+      .stdout.split('\n')
+      .filter(f => ext.test(f) && !/^(site|docs|node_modules|third-party)\//.test(f));
+  // the page sources that tools/build-pages.js builds into one file: the built file only repeats them
+  const built = require(path.join(root, 'tools', 'build-pages.js'))
+    .PAGES.filter(p => p[0] !== p[1])
+    .map(p => p[1]);
+  const styles = f => {
+    const t = fs.readFileSync(path.join(root, f), 'utf8');
+    return (/\.html$/.test(f) ? (t.match(/<style[^>]*>[\s\S]*?<\/style>/g) || []).join('\n') : t).replace(/\/\*[\s\S]*?\*\//g, '');
+  };
+  const cssFiles = tracked(/\.(css|html)$/).filter(f => built.indexOf(f) < 0 && !/preview|\.min\./.test(f));
+  // flex "gap" is ignored before Chromium 84: in every stylesheet, card and add-on page, not only the launcher's and the manager's
+  const gaps = [];
+  for (const f of cssFiles) {
+    const css = styles(f),
+      re = /([^{}]+)\{([^{}]*)\}/g;
+    let m;
+    while ((m = re.exec(css)))
+      if (/display:\s*(inline-)?flex/.test(m[2]) && /(^|[;\s])(row-|column-)?gap\s*:/.test(m[2]))
+        gaps.push(f + ': ' + m[1].trim().split('\n').pop());
+  }
+  ok(!gaps.length, 'no flex container in any stylesheet uses gap' + (gaps.length ? ':\n  ' + gaps.join('\n  ') : ''));
+  // only transform and opacity animate (the GPU is weak): a transition or keyframes that names another property is a violation. The
+  // ones below were there when this check was written; each is a place to fix, and the check fails when one is gone, so the list
+  // only gets shorter.
+  const KNOWN = [
+    'app/src/css/home.css: transition background-color',
+    'app/src/css/home.css: transition background-color',
+    'manager/src/css/manager.css: transition background',
+    'notify/app/index.html: transition color',
+    'notify/app/index.html: transition color',
+    'notify/app/index.html: transition height',
+    'notify/app/index.html: transition stroke-dashoffset',
+    'notify/app/index.html: transition width',
+  ];
+  const animated = [];
+  for (const f of cssFiles) {
+    const css = styles(f);
+    let m;
+    const tr = /(?:^|[;{\s])transition(?:-property)?\s*:\s*([^;}]+)/g;
+    while ((m = tr.exec(css)))
+      m[1]
+        .split(/,(?![^(]*\))/)
+        .map(x => x.trim().split(/\s+/)[0])
+        .filter(p => p && !/^(transform|-webkit-transform|opacity|none|inherit|initial|unset|all-none|[\d.]+m?s|ease|linear)/.test(p))
+        .forEach(p => animated.push(f + ': transition ' + p));
+    const kf = /@(?:-webkit-)?keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g;
+    while ((m = kf.exec(css))) {
+      const props = {};
+      m[2].replace(/\{([^{}]*)\}/g, (_, b) => b.split(';').forEach(d => (props[d.split(':')[0].trim()] = 1)));
+      for (const p of Object.keys(props))
+        if (p && !/^(-webkit-)?transform$|^opacity$/.test(p)) animated.push(f + ': keyframes ' + m[1] + ' ' + p);
+    }
+  }
+  const news = animated.filter(a => KNOWN.indexOf(a) < 0),
+    gone = KNOWN.filter(a => animated.filter(x => x === a).length < KNOWN.filter(x => x === a).length);
+  ok(!news.length, 'only transform and opacity animate, nothing new' + (news.length ? ':\n  ' + news.join('\n  ') : ''));
+  ok(
+    !gone.length,
+    'every known exception to that is still there (remove a fixed one from the list)' + (gone.length ? ':\n  ' + gone.join('\n  ') : '')
+  );
+  // ES5 in every script a page loads on its own: the built pages are parsed by pages.test.js, but a card's or a drawer's script is
+  // not part of one
+  const acorn = require(path.join(root, 'tools', 'vendor', 'acorn.js'));
+  const standalone = tracked(/\.js$/).filter(f => /(^|\/)(src\/js|cards)\//.test(f) || /^(notify|screensaver)\//.test(f));
+  ok(standalone.length > 20, 'the browser scripts are found (' + standalone.length + ')');
+  for (const f of standalone) {
+    let err = '';
+    try {
+      acorn.parse(fs.readFileSync(path.join(root, f), 'utf8'), { ecmaVersion: 5 });
+    } catch (e) {
+      err = e.message;
+    }
+    ok(!err, 'the browser script ' + f + ' is ES5' + (err ? ': ' + err : ''));
   }
 });

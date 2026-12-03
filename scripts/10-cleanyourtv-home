@@ -14,7 +14,45 @@ H=/usr/palm/applications/com.webos.app.home
 STANDIN=/tmp/cleanyourtv-home-standin   # holds the path of LG's Home program while the stand-in is mounted over it
 LOG=/tmp/cleanyourtv-boot.log
 up() { cut -d' ' -f1 /proc/uptime; }
+# Issue 302: rescan-home.sh sets the UI language for a moment, and LG's AirPlay service (/usr/palm/applications/airplay/LunaExecutable)
+# aborts on that change (SIGABRT in webOSInfo::onGetSystemSettings, seen on an OLED65G26LA, webOS 25). LG's fault manager keeps the
+# abort as a crash report in /tmp/var/log/reports/librdx, and at the next power-off tvpowerd runs that report's recovery, "rebootToSuspend":
+# it reboots (PowerOffReason rebootByFault) instead of suspending, so every power-on is a cold boot. A takeover without the rescan, or with
+# that report removed, suspends and wakes normally. Only a report that is newer than the stamp (made after the rescan began) and comes from
+# the AirPlay executable is removed; any other crash stays for LG's recovery.
+RDX=/tmp/var/log/reports/librdx
+STAMP=/tmp/cleanyourtv-rescan.stamp
+drop_airplay_crash() {
+  [ -f $STAMP ] && [ -d $RDX ] || return 0
+  find $RDX -type f -newer $STAMP -name 'RDXDErr2_LunaExecutable*' -exec sh -c '
+    zcat "$1" 2>/dev/null | grep -q "^Cmdline: /usr/palm/applications/airplay/LunaExecutable" && rm -f "$1" && echo "$(cut -d" " -f1 /proc/uptime) home: the AirPlay crash report that the language change caused was removed, so power-off suspends" >> "$2"
+  ' _ {} "$LOG" \;
+}
 replaced() { grep -q " $H " /proc/mounts || { [ -f $STANDIN ] && grep -q " $(cat $STANDIN) " /proc/mounts; }; }
+# At boot the Homebrew Channel runs init.d one script after another and clears its failsafe flag only once all of them have ended
+# (and 10 s more); a TV that goes off while that flag is set starts the next time in failsafe mode (no boot scripts, a prompt to
+# reboot). The takeover takes seconds, and after LG's maintenance reboot in standby (PowerOnReason rebootByARRegular) the TV goes
+# back to standby about 60 s after it started, sometimes fully off. So, run from init.d, this script starts itself again in the
+# background and ends at once. boot-unfinished then stands in for the failsafe for the takeover: it is there while a boot runs the
+# script and removed when the script ends, so a boot that went down in the middle of it gives LG's Home once (the service still runs).
+GUARD=$L/boot-unfinished
+SKIP=""
+case "$0" in
+  /var/lib/webosbrew/init.d/*)
+    if [ -z "$CYTV_BOOT_BG" ]; then
+      (CYTV_BOOT_BG=1 sh "$0" "$@" </dev/null >/dev/null 2>&1 &)
+      exit 0
+    fi
+    if [ -e $GUARD ]; then
+      rm -f $GUARD
+      SKIP=1
+      echo "$(up) home: the last boot ended before this script did; LG's Home this time, the next boot takes over again" >> $LOG
+    else
+      : > $GUARD
+      trap 'rm -f $GUARD' EXIT
+      trap 'rm -f $GUARD; exit 1' TERM INT HUP
+    fi ;;
+esac
 echo "$(up) home: boot script started${1:+ ($1)}" >> $LOG
 TAKEOVER=$L/home-takeover   # "<method> <LG's Home program>", worked out at an earlier boot (below)
 # Fast start on the native Home (issue 125): until the stand-in is mounted, the Home key opens LG's Home, and the steps before the
@@ -23,7 +61,8 @@ TAKEOVER=$L/home-takeover   # "<method> <LG's Home program>", worked out at an e
 # the launcher is staged as it is (no launcher file newer than home-overlay.staged: after an update the slow way stages it first), the
 # stand-in is mounted first, before the service starts; the rest follows as before.
 FAST=""
-if [ ! -e $L/DISABLE ] && [ -f $TAKEOVER ] && [ -f $L/wam-launch.json ] && [ -f $L/home-overlay/index.html ] && [ -f $L/home-overlay.staged ] && ! replaced \
+FASTMOUNT=""
+if [ -z "$SKIP" ] && [ ! -e $L/DISABLE ] && [ -f $TAKEOVER ] && [ -f $L/wam-launch.json ] && [ -f $L/home-overlay/index.html ] && [ -f $L/home-overlay.staged ] && ! replaced \
   && [ $TAKEOVER -nt $L/backup/home-appinfo.orig.json ] && [ $TAKEOVER -nt $L/tvprofile.js ] \
   && { [ ! -f $L/home-method ] || [ $TAKEOVER -nt $L/home-method ]; } \
   && [ -z "$(find $L/app -newer $L/home-overlay.staged 2>/dev/null | head -n 1)" ]; then
@@ -36,6 +75,11 @@ if [ ! -e $L/DISABLE ] && [ -f $TAKEOVER ] && [ -f $L/wam-launch.json ] && [ -f 
       FAST=1
       echo "$(up) home: LG's Home is the program $EXE (known from an earlier boot); the stand-in is mounted over it first" >> $LOG
     fi
+  elif [ "$method" = mount ] && [ -f $L/home-overlay/appinfo.json ]; then
+    # The mount way (flutter and web Home) the same: the launcher is staged as it is and the way is known, so stage-home.sh (it
+    # compares every launcher file, several MB, and starts Node.js twice) and tvprofile.js are skipped; the mount comes at once.
+    FASTMOUNT=1
+    echo "$(up) home: the mount way (known from an earlier boot) and the launcher is staged as it is; mounting without staging" >> $LOG
   fi
 fi
 pgrep -f cleanyourtv/helper.js >/dev/null || (nohup node $L/helper.js >/tmp/cleanyourtv-helper.log 2>&1 </dev/null &)
@@ -46,7 +90,8 @@ pgrep -f "[c]leanyourtv/watchdog.sh" >/dev/null || (sh $L/watchdog.sh </dev/null
 # a UI language that rescan-home.sh changed for a moment and could not put back (the TV lost power in between)
 [ -s $L/locale-ui.restore ] && sh $L/rescan-home.sh restore </dev/null
 [ -e $L/DISABLE ] && exit 0   # LG's Home is selected: only the service runs (manager, Input key picker)
-sh $L/stage-home.sh
+[ -n "$SKIP" ] && exit 0      # the last boot went down during the takeover (above): LG's Home until the next boot
+[ -n "$FASTMOUNT" ] || sh $L/stage-home.sh
 if [ -z "$FAST" ] && replaced; then
   # already replaced (an update): the served files were refreshed in place; reload Home unless asked not to ($1 = keep)
   [ "$1" = keep ] && exit 0
@@ -54,8 +99,8 @@ if [ -z "$FAST" ] && replaced; then
   exit 0
 fi
 
-[ -n "$FAST" ] || method=$(node $L/tvprofile.js get homeTakeover --home "$(node $L/jtool.js kind $L/backup/home-appinfo.orig.json 2>/dev/null)" 2>/dev/null)
-if [ -z "$FAST" ]; then
+[ -n "$FAST$FASTMOUNT" ] || method=$(node $L/tvprofile.js get homeTakeover --home "$(node $L/jtool.js kind $L/backup/home-appinfo.orig.json 2>/dev/null)" 2>/dev/null)
+if [ -z "$FAST$FASTMOUNT" ]; then
   [ "$(cat $L/home-method 2>/dev/null)" = mount ] && method=mount
   EXE=""
   [ "$method" = standin ] && EXE=$(node $L/jtool.js exe $L/backup/home-appinfo.orig.json 2>/dev/null)
@@ -117,6 +162,7 @@ else
   mount --bind $L/home-overlay $H || { echo "$(up) home: the mount over $H failed" >> $LOG; exit 1; }
   # First without a restart: rescan-home.sh has sam read the app folders again (a moment of another UI language). The picture of an
   # HDMI input stays, so this also runs when the TV started on an input. A file home-rescan-off in the service folder skips it.
+  : > $STAMP
   if [ ! -e $L/home-rescan-off ] && sh $L/rescan-home.sh; then
     echo "$(up) home: the launcher is mounted over LG's Home and the app manager read it without a restart" >> $LOG
     (
@@ -137,7 +183,7 @@ else
         *'"appId": ""'*|*com.webos.app.home*|"") luna_send -n 1 -w 10000 -f luna://com.webos.applicationManager/launch '{"id":"com.webos.app.home"}' ;;
       esac
       # from here on only LG's own Home program: the launcher runs in webapp-mgr now
-      for i in 1 2 3; do sleep 5; stop_lg_home; done
+      for i in 1 2 3; do sleep 5; stop_lg_home; drop_airplay_crash; done
     ) </dev/null >/dev/null 2>&1 &
     exit 0
   fi
