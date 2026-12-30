@@ -272,6 +272,39 @@ run(async () => {
         'guide, ' + label + ': a channel without tvg-id is found by name; a programme on one line works'
       );
       ok(!g.epg.Other && !g.epg['Nobody watches this'], 'guide, ' + label + ': channels nobody lists are left out');
+      // the time grid asks for what is on between two moments
+      const t0 = Math.floor(Date.now() / 1000),
+        range = (a, b) => lcall('/api/live/epg?ids=TVP%201,nobody&from=' + a + '&to=' + b),
+        nowP = g.epg['TVP 1'].now,
+        nextP = g.epg['TVP 1'].next;
+      const both = await range(t0, nextP[0] + 1),
+        one = await range(t0, nextP[0]);
+      ok(
+        both['TVP 1'].list.map(x => x[2]).join() === [nowP[2], nextP[2]].join() && one['TVP 1'].list.length === 1 && !both.nobody,
+        'guide, ' + label + ': the programmes between two moments, the one that is on at the start included'
+      );
+      const bad = await Promise.all([
+        range(t0, t0),
+        range(t0, t0 + 73 * 3600),
+        range('x', t0),
+        lcall('/api/live/epg?ids=TVP%201&from=' + t0),
+      ]);
+      ok(
+        bad.every(x => x.error === 'bad request'),
+        'guide, ' + label + ': a range that is empty, longer than three days or half given is refused'
+      );
+      const chNow = (await lcall('/api/live/channels')).channels,
+        seek = async w => (await lcall('/api/live/search?q=' + encodeURIComponent(w))).items,
+        hit = await seek('wiadomości'),
+        later = await seek('POG');
+      ok(
+        hit.length === 1 && chNow.find(c => c[0] === hit[0][0])[1] === 'TVP 1' && hit[0][1] === nowP[0] && hit[0][3] === 'Wiadomosci',
+        'guide, ' + label + ': the search finds a programme that is on, with its channel, without case or accents'
+      );
+      ok(
+        later.length === 1 && later[0][1] === nextP[0] && !(await seek('nothing like it')).length && !(await seek(' ')).length,
+        'guide, ' + label + ': and one that is on later; nothing for other words or none'
+      );
     }
     {
       // text cut between two chunks, entities, a description with a line break, a programme without content, a channel on its own
@@ -482,13 +515,367 @@ run(async () => {
         gfn('', gs, { cats: [] }, all) === 0,
       "Live TV guide: with no remembered tab, or one that no longer holds the channel, it opens on the channel's category"
     );
+    // the try a channel played with last time comes first, the others stay behind it
+    const oat = src.indexOf('  function tryOrder(');
+    const order = new Function('return ' + src.slice(oat, src.indexOf('\n  }\n', oat) + 4))();
+    ok(
+      order(['a', 'b', 'c'], 0).join('') === 'abc' &&
+        order(['a', 'b', 'c'], 1).join('') === 'bac' &&
+        order(['a', 'b', 'c'], 2).join('') === 'cab' &&
+        order(['a', 'b'], 5).join('') === 'ab',
+      'Live TV player: the try that worked last time comes first, and none is lost'
+    );
+    // the way that worked is kept for a day, and only for the channel's first stream: one failure does not leave a channel on a lower quality
+    {
+      const cut = name => {
+        const b = src.indexOf('  function ' + name + '(');
+        return src.slice(b, src.indexOf('\n  }\n', b) + 4);
+      };
+      const kept = new Function('return ' + cut('tryKept'))();
+      const day = 86400000;
+      ok(
+        kept([1, 1000], 1000) === 1 && kept([1, 1000], 999 + day) === 1 && kept([1, 1000], 1000 + day) === 0,
+        'Live TV player: the way a channel was opened is kept for a day'
+      );
+      ok(kept(undefined, 5) === 0 && kept([1, 1000], 500) === 0, 'Live TV player: nothing kept, or a clock set back: the usual order');
+      const keep = (si, vi, old) =>
+        new Function(
+          'si',
+          'vi',
+          'TRIES',
+          'localStorage',
+          "var cur = 4, started = true, streams = [{ url: 'hd' }, { url: 'sd' }];" +
+            "var variantsFor = function (u) { return [{ src: u, type: '' }, { src: u, type: 'hls' }]; }, variants = variantsFor(streams[si].url);" +
+            cut('tryKept') +
+            cut('keepTry') +
+            "keepTry({ num: 4, key: 'k' }); return TRIES.k;"
+        )(si, vi, old ? { k: old } : {}, { setItem() {} });
+      ok(keep(0, 1)[0] === 1 && keep(0, 0, [1, Date.now()]) === undefined, 'Live TV player: another way is kept, the usual one clears it');
+      ok(keep(1, 0) === undefined && keep(1, 1) === undefined, 'Live TV player: another stream of the channel (SD for HD) is never kept');
+    }
+    // Back leaves the guide from the channels, the categories and the menu; Movies and Series go up a level first
+    {
+      const from = src.indexOf('  function leaveGuide('),
+        to = src.indexOf('  /* the tab the guide opens on');
+      const back = (where, addon, media, depth) =>
+        new Function(
+          'L',
+          'ADDON',
+          'LB',
+          'OUT',
+          'var CT = { t: 0 }, o = { exit: function () { OUT.push("exit"); } };' +
+            'function closeList() { OUT.push("close"); } function goCats() { OUT.push("cats"); } function goMenu() { OUT.push("menu"); }' +
+            'function leaveSearch() { OUT.push("found"); }' +
+            'function isLib() { return L.m === "movie" || L.m === "series"; }' +
+            'function libBack() { if (!isLib() || LB[L.m].stack.length < 3) return false; OUT.push("up"); return true; }' +
+            src.slice(from, to) +
+            'if (L.col === "c") contentBack(); else catKey(461); return OUT.join();'
+        )(
+          { col: where, m: media || 'live' },
+          addon || 'iptv',
+          { movie: { stack: Array(depth || 1) }, series: { stack: Array(depth || 1) } },
+          []
+        );
+      ok(
+        ['c', 'g', 'm'].every(w => back(w) === 'close'),
+        'Live TV guide: one Back closes it from the channels, the categories and the menu'
+      );
+      ok(
+        back('c', '', 'search') === 'found' && back('g', '', 'search') === 'found' && back('g', 'tuner', 'search') === 'found',
+        'Live TV search: one Back leaves it, from the results and from the kinds'
+      );
+      ok(
+        ['c', 'g', 'm'].every(w => back(w, 'tuner') === 'exit'),
+        'TV guide of the tuner: one Back leaves it'
+      );
+      ok(
+        back('c', '', 'series', 3) === 'up' && back('c', '', 'movie', 2) === 'cats' && back('g', '', 'movie', 2) === 'close',
+        'Live TV guide: in Movies and Series Back goes up a level, and closes the guide from the categories'
+      );
+      ok(
+        /id="lv-okeys"/.test(fs.readFileSync(path.join(root, 'helper', 'addons-bundled', 'iptv', 'src', 'html', 'body.html'), 'utf8')) &&
+          /\$\('lv-okeys'\), playKeys\(c\)/.test(src),
+        'Live TV banner: the colour keys are shown while watching'
+      );
+    }
+    // picking the channel that is already on only shows its banner: the stream is not loaded again
+    {
+      const wf = src.indexOf('  function watch('),
+        watch = new Function(
+          'cur',
+          'failed',
+          'video',
+          'byNum',
+          'isLocked',
+          'started',
+          'showOsd',
+          'play',
+          'return ' + src.slice(wf, src.indexOf('\n  }\n', wf) + 4)
+        );
+      const did = [];
+      const run1 = (num, env) => {
+        did.length = 0;
+        const base = {
+          cur: 4,
+          failed: false,
+          video: { paused: false, readyState: 4 },
+          byNum: { 4: {}, 5: {} },
+          isLocked: () => false,
+          started: true,
+        };
+        const e = Object.assign({}, base, env || {});
+        watch(
+          e.cur,
+          e.failed,
+          e.video,
+          e.byNum,
+          e.isLocked,
+          e.started,
+          () => did.push('osd'),
+          n => did.push(n)
+        )(num);
+        return did.join();
+      };
+      ok(run1(4) === 'osd' && run1(4, { started: false }) === 'osd', 'the channel that is on, picked again: only the banner');
+      ok(
+        run1(5) === '5' &&
+          run1(4, { failed: true }) === '4' &&
+          run1(4, { video: { paused: true, readyState: 4 } }) === '4' &&
+          run1(4, { video: { paused: false, readyState: 2 } }) === '4',
+        'another channel, or the same one when it failed, stopped or hangs: loads'
+      );
+    }
+    // the player menu opens a list of choices for the audio language, the subtitles, the quality and the sleep timer
+    const mjat = src.indexOf('  function menuList('),
+      mjend = src.indexOf('  function menuBack('),
+      mj = new Function(
+        src.slice(mjat, mjend) +
+          'var OUT = [];' +
+          'var t = function (s) { return s; };' +
+          'var streams = [{ q: "HD" }, { q: "" }], si = 0, SLEEPS = [0, 15, 30], SL = { at: 0 }, sleepLeft = function () { return 0; };' +
+          'var audioList = function () { return [{ i: 0, name: "English", on: false }, { i: 1, name: "French", on: true }]; };' +
+          'var textList = function () { return [{ i: 1, name: "English", on: true }]; };' +
+          'var menuBack = function () { OUT.push("b"); };' +
+          'var pickAudio = function (i) { OUT.push("a" + i); }, pickText = function (i) { OUT.push("t" + i); },' +
+          '  pickStream = function (i) { OUT.push("s" + i); }, setSleep = function (m) { OUT.push("z" + m); };' +
+          'return { choices: menuChoices, out: function () { return OUT; } };'
+      )(),
+      au = mj.choices('audio'),
+      tx = mj.choices('text'),
+      qs = mj.choices('stream'),
+      zs = mj.choices('sleep');
+    au[0].fn();
+    tx[0].fn();
+    qs[1].fn();
+    zs[2].fn();
+    ok(
+      mj.out().join() === 'a0,b,t-1,b,s1,b,z30,b' &&
+        au.length === 2 &&
+        au[0].label === 'English' &&
+        !au[0].tick &&
+        au[1].tick &&
+        tx.map(x => x.label).join() === 'Off,English' &&
+        !tx[0].tick &&
+        tx[1].tick &&
+        qs[0].label === 'Stream 1  HD' &&
+        qs[0].tick &&
+        qs[1].label === 'Stream 2' &&
+        zs.map(x => x.label).join() === 'Off,15 min,30 min' &&
+        /menuList\('audio', t\('Audio language'\)/.test(src) &&
+        /menuList\('text', t\('Subtitles'\)/.test(src) &&
+        /menuList\('stream', t\('Quality'\)/.test(src) &&
+        !/pickAudio\(au\[\(ai \+ 1\)/.test(src),
+      'Live TV player menu: Audio language, Subtitles, Quality and Sleep timer open a list to choose from (the choice is ticked)'
+    );
+    // a long list (countries) shows the nine rows around the selected one: more do not fit on the screen
+    {
+      const pf = src.indexOf('  function panelHtml('),
+        panel = new Function(
+          'var lesc = String, icon = function (k) { return "<" + k + ">"; }; return ' + src.slice(pf, src.indexOf('\n  }\n', pf) + 4)
+        )(),
+        rows = Array.from({ length: 40 }, (x, i) => ({ label: 'r' + i, tick: i === 3 })),
+        shown = at => (panel('', '', rows, at).match(/data-i="\d+"/g) || []).map(x => +x.slice(8, -1));
+      ok(
+        shown(0).join() === '0,1,2,3,4,5,6,7,8' && shown(20)[0] === 16 && shown(20).length === 9 && shown(39)[8] === 39,
+        'Live TV panel: a long list shows nine rows, with the selected one among them'
+      );
+    }
+    // the Options panel of the guide opens lists too: countries, languages, qualities; booleans are switches
+    const fcat = src.indexOf('  function filterChoices('),
+      fcend = src.indexOf('  function filterBack('),
+      fc = new Function(
+        src.slice(fcat, fcend) +
+          'var OUT = [], F = { cc: "", lang: "", q: "" }, fac = { cc: ["NL", "FR"], lang: [], q: [] };' +
+          'var t = function (s) { return s; }, cname = function (x) { return "c:" + x; };' +
+          'var fvals = function (k) { return [""].concat(fac[k]); };' +
+          'var filterBack = function () { OUT.push("b"); }, relist = function () { OUT.push("r"); };' +
+          'return { choices: filterChoices, F: function () { return F.cc; }, out: function () { return OUT; } };'
+      )(),
+      ccs = fc.choices('cc');
+    ccs[2].fn();
+    ok(
+      ccs.map(x => x.label).join() === 'All,c:NL,c:FR' &&
+        ccs[0].tick &&
+        !ccs[1].tick &&
+        fc.F() === 'FR' &&
+        fc.out().join() === 'r,b' &&
+        /k: 'cc', ic: 'place', label: t\('Country'\), val: [^,]+, more: true/.test(src) &&
+        /ic: 'fav',\s*label: t\('Favourite'\),\s*on: isFav\(c\)/.test(src) &&
+        !/stepFilter/.test(src),
+      'Live TV guide Options: Country, Language and Quality open a list (current choice ticked); Favourite is a switch'
+    );
+    // a page function by its name, with the page variables it uses
+    const pageFn = (names, env) => {
+      const body = names.map(n => {
+        const f = src.indexOf('\n  function ' + n + '(');
+        return src.slice(f, src.indexOf('\n  }\n', f) + 4);
+      });
+      const keys = Object.keys(env);
+      return new Function(...keys, body.join('') + '\nreturn ' + names[0] + ';')(...keys.map(k => env[k]));
+    };
+    // Continue watching: a series has one entry, which follows its episodes
+    {
+      const ep = (sid, id) => ({
+        name: id,
+        logo: '',
+        url: 'u' + id,
+        lib: { type: 'ep', id, sub: 'E' + id, extra: { sid, sn: 'Show ' + sid } },
+      });
+      const seq = [ep('5', 'a'), ep('5', 'b')];
+      let ser = {};
+      const at = pageFn(['seriesAt', 'epOf'], { kept: () => JSON.parse(JSON.stringify(ser)), keep: (n, v) => (ser = v) });
+      at({ row: ep('6', 'z'), seq: null }, false);
+      at({ row: seq[0], seq }, false);
+      ok(Object.keys(ser).length === 2 && ser[5].ep === 'a' && ser[5].sn === 'Show 5', 'Continue watching: one entry per series');
+      at({ row: seq[0], seq }, true);
+      ok(ser[5].ep === 'b' && ser[6].ep === 'z', 'an episode seen to its end: the entry moves on to the next one of that series');
+      at({ row: seq[1], seq }, true);
+      ok(!ser[5] && ser[6], 'the last episode seen: the series leaves the list');
+      // at most 60 series: the one that was watched longest ago goes, whatever its number (an object lists numbers from low to high)
+      ser = {};
+      for (let i = 0; i < 60; i++) ser[500 + i] = { ep: 'x', at: i === 30 ? 1 : 1000 + i };
+      at({ row: seq[0], seq }, false);
+      ok(
+        Object.keys(ser).length === 60 && ser[5] && !ser[530] && ser[500],
+        'Continue watching: the oldest series goes, not the lowest number'
+      );
+      // what was left half-way holds episodes of several series: that list is not what plays next
+      const LB = { series: { stack: [{ rows: [] }, { cid: 'cont', rows: [ep('5', 'a'), ep('6', 'z')] }] } };
+      const next = pageFn(['epSeq', 'episodes'], { LB });
+      ok(next('series') === null, 'an episode from Continue watching is not followed by one of another series');
+      LB.series.stack = [
+        { rows: [] },
+        { rows: [{ lib: { type: 'season', extra: { eps: [seq[0]] } } }, { lib: { type: 'season', extra: { eps: [seq[1]] } } }] },
+        { rows: [seq[0]] },
+      ];
+      ok(
+        next('series')
+          .map(e => e.lib.id)
+          .join('') === 'ab',
+        'the season after the last episode of one'
+      );
+    }
+    // OK plays a title at once, from its place; only Options > Start from the beginning starts it again
+    {
+      const did = [],
+        note = n => (x, y, z) => did.push([n, z === undefined ? y : z].join(':'));
+      const start = pageFn(['startTitle'], {
+        playSeries: note('series'),
+        playVod: note('film'),
+        keepTab: () => {},
+        closeList: () => did.push('close'),
+        epSeq: () => [],
+      });
+      start({ lib: { kind: 'movie', type: 'movie' } }, false);
+      start({ lib: { kind: 'movie', type: 'movie' } }, true);
+      start({ lib: { kind: 'series', type: 'go' } }, false);
+      ok(
+        did.join() === 'close,film:false,close,film:true,series:false' && /\n    startTitle\(ch, false\);\n/.test(src),
+        'films and series: OK goes on from the place without a question'
+      );
+    }
+    // a film left in its first seconds keeps the place it had, so it stays in Continue watching
+    {
+      const kept = [],
+        leave = (currentTime, duration) =>
+          pageFn(['saveVodPos'], {
+            byNum: { '-1': { vod: 'movie:1' } },
+            cur: -1,
+            started: true,
+            video: { currentTime, duration },
+            vodPos: () => 600,
+            vodKeep: (k, at) => kept.push(at),
+            seriesAt: () => 0,
+          })();
+      [9, 700, 5900].forEach(at => leave(at, 6000));
+      ok(kept.join() === '700,0', 'a film left at once keeps its place; later it is the new one, and none at the end');
+    }
+    // the menu on top separates radio from TV: each has its own total and its own categories
+    const kat = src.indexOf('  function countKinds(');
+    const kinds = new Function('return ' + src.slice(kat, src.indexOf('\n  }\n', kat) + 4))()([
+      { fl: 0, cats: ['News', 'NL'] },
+      { fl: 1, cats: ['News'] },
+      { fl: 8, cats: ['Pop'] },
+      { fl: 9, cats: ['NL'] },
+    ]);
+    ok(
+      JSON.stringify(kinds) === '{"live":{"n":2,"g":{"News":2,"NL":1}},"radio":{"n":2,"g":{"Pop":1,"NL":1}}}',
+      'Live TV guide: TV channels and radio stations are counted apart, also in a category that has both'
+    );
+    // the time grid: what a row has at a moment, and where Left and Right go (window 9000 s, scrolled by 5400)
+    const cat0 = src.indexOf('  function gridCell('),
+      mat = src.indexOf('  function gridMove(');
+    const gm = new Function(
+      src.slice(cat0, src.indexOf('\n  }\n', cat0) + 4) +
+        src.slice(mat, src.indexOf('\n  }\n', mat) + 4) +
+        'return { cell: gridCell, move: gridMove };'
+    )();
+    const row = [
+        [0, 3600, 'A'],
+        [3600, 5400, 'B'],
+        [7200, 21600, 'Long'],
+        [21000, 23400, 'Overlaps'],
+      ],
+      mv = (at, w, d, list) => {
+        const m = gm.move(list || row, at, w, d, 9000, 5400, 0, 90000);
+        return m.at + '@' + m.t0;
+      };
+    ok(
+      gm.cell(row, 100)[2][2] === 'A' && gm.cell(row, 3600)[2][2] === 'B' && gm.cell(row, 6000).join() === '5400,7200,',
+      'time grid: the programme at a moment (its start belongs to it), and a gap between two'
+    );
+    ok(
+      gm.cell(row, 21300)[2][2] === 'Long' &&
+        gm.cell(row, 22000).slice(0, 2).join() === '21600,23400' &&
+        gm.cell(row, 30000)[1] === Infinity,
+      'time grid: programmes that overlap follow each other; after the last one there is nothing'
+    );
+    ok(
+      mv(100, 0, 1) === '3600@0' && mv(3600, 0, 1) === '5400@0' && mv(3600, 0, -1) === '0@0' && mv(0, 0, -1) === '0@0',
+      'time grid: Left and Right step through the programmes, and Left stops at the start'
+    );
+    ok(
+      mv(7200, 0, 1) === '7200@5400' && mv(7200, 5400, 1) === '10800@10800' && mv(10800, 10800, 1) === '21600@16200',
+      'time grid: a programme longer than the screen is scrolled through before the next one is chosen'
+    );
+    ok(mv(16200, 16200, -1) === '10800@10800' && mv(5400, 5400, -1) === '3600@0', 'time grid: Left scrolls back the same way');
+    ok(
+      mv(3600, 1800, -1, row.slice(1)) === '3600@1800' && mv(4000, 3600, -1, row.slice(1)) === '3600@0',
+      'time grid: Left does not choose the empty time before the first programme'
+    );
+    ok(
+      mv(0, 0, 1, []) === '5400@5400' && mv(90000, 90000, 1, []) === '90000@90000' && mv(5400, 5400, -1, []) === '0@0',
+      'time grid: a channel without a guide scrolls too, up to the last window'
+    );
     // the search goes through every channel at each letter: the text of a channel and the name of a country are made once
     const cat = src.indexOf('  var cnames = {};'),
       fat = src.indexOf('  function fold(s) {'),
       pcode =
         src.slice(cat, src.indexOf('\n  }\n', src.indexOf('function passes(', cat)) + 4) +
         '\n' +
-        src.slice(fat, src.indexOf('\n  }\n', fat) + 4);
+        src.slice(fat, src.indexOf('\n  }\n', fat) + 4) +
+        '\n' +
+        src.slice(src.indexOf('  function findChannels('), src.indexOf('\n  }\n', src.indexOf('  function findChannels(')) + 4);
     let made = 0;
     const IntlStub = {
       DisplayNames: function () {
@@ -502,7 +889,7 @@ run(async () => {
       'LOC',
       'var F = {}, Q = "";\n' +
         pcode +
-        '\nreturn function (q, l) { Q = fold(q); return l.filter(passes).map(function (c) { return c.num; }).join(","); };'
+        '\nreturn function (q, l, k) { return findChannels(l, fold(q))[k || "live"].map(function (c) { return c.num; }).join(","); };'
     )({ Intl: IntlStub }, IntlStub, 'nl');
     const chl = [
       { num: 1, name: 'NPO 1', cc: 'NL', lang: 'Dutch', cats: ['General'] },
@@ -515,8 +902,19 @@ run(async () => {
         find('belgie', chl) === '2' &&
         find('nederland', chl) === '1,3' &&
         find('sport', chl) === '3' &&
-        find('', chl) === '1,2,3,4',
-      'Live TV search: by name, country, language and category, without accents'
+        find('1 npo', chl) === '1' &&
+        find('xyz', chl) === '',
+      'Live TV search: by name, country, language and category, every word, without accents'
+    );
+    const rk = [
+      { num: 1, name: 'Cinema', cc: '', lang: '', cats: ['Sport'] },
+      { num: 2, name: 'Extra Sport', cc: '', lang: '', cats: [] },
+      { num: 3, name: 'Sport FM', cc: '', lang: '', cats: [], fl: 8 },
+      { num: 4, name: 'Sport 1', cc: '', lang: '', cats: [] },
+    ];
+    ok(
+      find('sport', rk) === '4,2,1' && find('sport', rk, 'radio') === '3',
+      'Live TV search: names that start with the word first, then names that have it, then categories; stations apart'
     );
     ok(made === 3, 'Live TV search: a country name is looked up once, not for every channel at every letter (' + made + ')');
     // audio and subtitle tracks are named by their language; container handler names say nothing. The names come from Intl.DisplayNames,
@@ -619,7 +1017,16 @@ run(async () => {
       get_vod_streams: [
         { stream_id: 100, name: 'Film (2020)', stream_icon: 'c.jpg', rating: '7.25', container_extension: 'mkv', category_id: '7' },
       ],
-      get_vod_info: { info: { plot: 'A plot', genre: 'Action', releasedate: '2020-05-01', duration: '01:50:00', movie_image: 'p.jpg' } },
+      get_vod_info: {
+        info: {
+          plot: 'A plot',
+          genre: 'Action',
+          releasedate: '2020-05-01',
+          duration: '01:50:00',
+          movie_image: 'p.jpg',
+          backdrop_path: ['w.jpg', 'x.jpg'],
+        },
+      },
       get_series_categories: [{ category_id: '9', category_name: 'Drama' }],
       get_series: [{ series_id: 5, name: 'Show', cover: 's.jpg', rating: '8', releaseDate: '2019-01-01' }],
       get_series_info: {
@@ -661,6 +1068,12 @@ run(async () => {
         const a = u.searchParams.get('action');
         hits.api.push(a + (u.searchParams.get('category_id') ? ':' + u.searchParams.get('category_id') : ''));
         r.setHeader('content-type', 'application/json');
+        if (J.raw && !u.searchParams.get('category_id') && /streams|series/.test(a)) {
+          // in small pieces, so that texts, escapes and letters of two bytes are cut anywhere
+          const b = Buffer.from(J.raw);
+          for (let i = 0; i < b.length; i += 7) r.write(b.slice(i, i + 7));
+          return r.end();
+        }
         return r.end(JSON.stringify(J[a] || []));
       }
       r.writeHead(404);
@@ -726,7 +1139,10 @@ run(async () => {
       "films: a category's films with rating, year and the stream address"
     );
     r = await ask('/api/live/lib/info?kind=movie&id=100');
-    ok(r.j.plot === 'A plot' && r.j.genre === 'Action' && r.j.year === '2020' && r.j.cover === 'p.jpg', "films: one film's details");
+    ok(
+      r.j.plot === 'A plot' && r.j.genre === 'Action' && r.j.year === '2020' && r.j.cover === 'p.jpg' && r.j.back === 'w.jpg',
+      "films: one film's details"
+    );
     r = await ask('/api/live/lib?kind=series&cat=9');
     ok(
       r.j.items && r.j.items[0][0] === '5' && r.j.items[0][4] === '2019' && r.j.items[0][5] === '',
@@ -735,6 +1151,7 @@ run(async () => {
     r = await ask('/api/live/lib/info?kind=series&id=5');
     ok(
       r.j.plot === 'Show plot' &&
+        r.j.back === '' &&
         r.j.episodes.length === 2 &&
         r.j.episodes[0][0] === 1 &&
         r.j.episodes[0][3] === xs.url + '/series/u/p%26q/501.mp4' &&
@@ -759,6 +1176,42 @@ run(async () => {
         (await ask('/api/live/lib/search?kind=series&q=show')).j.items[0][0] === '5' &&
         (await ask('/api/live/lib/search?kind=movie&q=')).j.items.length === 0,
       'search: nothing for other words or an empty search; series too'
+    );
+    // the channels that are only a title; a very long name must not hold the service up
+    {
+      const at = Date.now();
+      ok(
+        ['=== SPORT ===', '##### KIDS', '--------', '•● NEWS ●•', '='.repeat(5000) + 'x'].every(live.isTitle) &&
+          !['|FR| 100%', 'E!', 'Canal+', 'C++', 'M6 +1', 'a' + '= '.repeat(5000) + 'x'].some(live.isTitle) &&
+          Date.now() - at < 1000,
+        'title channels: signs at both ends or in a row, in no time for a very long name'
+      );
+    }
+    // the whole list is read an entry at a time while it arrives (xtEach): pieces cut anywhere, objects, empty, broken
+    const filmRow = (n, name) => ({ name, stream_id: n, category_id: '1', info: { a: [{}] } }),
+      odd = [filmRow(1, 'Odd "a" }] \\'), filmRow(2, 'Odd é {[ \u20ac'), null, 5, 'x', { name: 'Odd, no id' }, filmRow(3, 'Odd \\"')],
+      readRaw = async raw => {
+        J.raw = raw;
+        try {
+          return (
+            await live.xtEach(live.xtreamOf(xurl), 'get_vod_streams', s => (s && s.name && s.stream_id !== undefined ? s.name : null))
+          ).join('|');
+        } catch (e) {
+          return 'ERR';
+        }
+      },
+      want = 'Odd "a" }] \\|Odd é {[ \u20ac|Odd \\"',
+      broken = [];
+    if ((await readRaw(JSON.stringify(odd))) !== want) broken.push('pieces');
+    if ((await readRaw(JSON.stringify(Object.assign({}, odd), null, 1))) !== want) broken.push('object');
+    if ((await readRaw('[]')) !== '' || (await readRaw('null')) !== '') broken.push('empty');
+    for (const raw of ['<html>{}</html>', JSON.stringify(odd).slice(0, -9), '[{"name":}]'])
+      if ((await readRaw(raw)) !== 'ERR') broken.push(raw.slice(0, 12));
+    delete J.raw;
+    ok(
+      !broken.length,
+      'a huge list is read an entry at a time while it arrives, whatever the pieces or the shape' +
+        (broken.length ? ': ' + broken.join(', ') : '')
     );
     // Replay: a channel the server keeps (tv_archive) says how many days; its past programmes, newest first; the address of one
     ok(
@@ -866,6 +1319,9 @@ run(async () => {
     });
     r = { j: await sx.list() };
     ok(r.j.tracks.length === 2 && r.j.on === -1, 'subtitles: a playing film lists its tracks from the log');
+    pipes.push({ type: 'media', id: '_Z' });
+    ok((await sx.list()).tracks.length === 2, "subtitles: another player of the TV, without a name, does not hide the film's tracks");
+    pipes.pop();
     calls.length = 0;
     r = { j: await sx.set(1) };
     ok(
@@ -908,7 +1364,7 @@ run(async () => {
     );
     let n = 0;
     const sw = sb.create({
-      luna: async () => (++n > 2 ? pipes.concat([{ type: 'media', id: '_C' }]) : pipes),
+      luna: async () => (++n > 2 ? pipes.concat([{ type: 'media', id: '_C', appId: 'com.webos.app.home' }]) : pipes),
       run: async () => ({ out: '{"returnValue":true}\n{"sourceInfo":{"subtitleTrackInfo":[{"language":"de"}]}}\n' }),
       logFile: logf,
       sleep: async () => {},
@@ -1315,6 +1771,60 @@ run(async () => {
       (await set({ kind: 'live', names: [5], hidden: true })).status === 400 && (await set({ nope: 1 })).status === 400,
       'a bad change is refused'
     );
+    // the order of the favourites, from the page and from the TV; numbers only for them
+    const favsNow = async () => (await ask('/api/live/state')).j.fav,
+      fmOne = cj.channels.find(c => c[2] === 'FM One')[6],
+      un = '0000000000';
+    await set({ fav: fmOne, on: true });
+    const f0 = await favsNow();
+    await set({ favOrder: [laune, un, laune, fmOne] });
+    const f1 = await favsNow();
+    ok(
+      f0.join() === [fmOne, laune].join() && f1.join() === [laune, fmOne].join(),
+      'favourites: a new one comes first; the page changes the order, what is no favourite is ignored'
+    );
+    await ask('/api/live/state', 'POST', { op: 'order', keys: [fmOne] });
+    ok(
+      (await favsNow()).join() === [fmOne, laune].join() && (await ask('/api/live/state', 'POST', { op: 'order' })).code === 400,
+      'favourites: the TV changes the order too, one it does not name stays'
+    );
+    await set({ favNum: true });
+    await set({ fav: fmOne, on: false });
+    await set({ fav: fmOne, on: true });
+    const fd = (await H('GET', base + '/m/data', null, C)).json();
+    ok(
+      (await favsNow()).join() === [laune, fmOne].join() &&
+        fd.favNum === true &&
+        fd.favs.map(f => f[1] + f[3]).join() === 'La Unefalse,FM Onetrue' &&
+        (await ask('/api/live/channels')).j.favNum === true,
+      'favourites with numbers: a new one comes last; the page lists them in order'
+    );
+    // channels that are only a title between the others
+    extra =
+      '\n#EXTINF:-1 group-title="BE| Belgique",\u2022\u25cf\u2605---|BE| SPORT FHD |BE|---\u2605\u25cf\u2022\nhttp://h/t1.ts' +
+      '\n#EXTINF:-1 group-title="BE| Belgique",==== KIDS\nhttp://h/t2.ts\n#EXTINF:-1 group-title="BE| Belgique",--------\nhttp://h/t3.ts' +
+      '\n#EXTINF:-1 group-title="BE| Belgique",|BE| 100% (DD+ 5.1)\nhttp://h/r1.ts\n#EXTINF:-1 group-title="BE| Belgique",Canal+\nhttp://h/r2.ts';
+    await ask('/api/live/refresh', 'POST');
+    let all = [];
+    for (let i = 0; i < 40 && !all.some(c => c[2] === 'Canal+'); i++) {
+      await sleep(100);
+      all = (await ask('/api/live/channels')).j.channels;
+    }
+    await set({ clean: true });
+    const kept = (await ask('/api/live/channels')).j.channels,
+      cd = (await H('GET', base + '/m/data', null, C)).json();
+    ok(
+      all.length === kept.length + 3 &&
+        cd.clean === true &&
+        cd.titles.length === 3 &&
+        kept.map(c => c[2]).join() === 'La Une,|BE| 100% (DD+ 5.1),Canal+,FM One' &&
+        kept.map(c => c[0]).join() === '1,2,3,4',
+      'title channels are left out when asked, real names with signs stay, and TV channels count without a gap: ' +
+        kept.map(c => c[2]).join()
+    );
+    await set({ clean: false });
+    await set({ favNum: false });
+    extra = '';
     // new categories: marked new, and hidden when asked to
     await set({ kind: 'live', autoHideNew: true });
     extra = '\n#EXTINF:-1 tvg-id="n1" group-title="XXX| New",Brand New\nhttp://h/9.ts';
@@ -1754,6 +2264,19 @@ run(async () => {
     });
   }
   ok(!animBad.length, 'the Live TV page animates only transform and opacity' + (animBad.length ? ': ' + animBad.join(', ') : ''));
+  // the look follows the theme and paints no gradient
+  {
+    const css = fs.readFileSync(path.join(iptv, 'src', 'css', 'live.css'), 'utf8');
+    const base = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    ok(!/gradient\(/.test(base), 'Live TV look: no gradient (theme colours, panels, flat grounds)');
+    ok(
+      /#lv-guide\s*\{[^}]*background:\s*var\(--menu-bg\)/.test(base) &&
+        /#lv-osd\s*\{[^}]*background:\s*var\(--panel\)/.test(base) &&
+        /var\(--focus\)/.test(base) &&
+        !/#lv\s*\{[^}]*--ink2/.test(base),
+      'Live TV look: the banner is the theme panel, the guide the theme menu ground, the focus the theme focus, ink follows the theme'
+    );
+  }
   // flex gap is ignored before Chromium 84: the Live TV styles space flex children with margins (pages.test.js checks one rule at a time,
   // this one reads the whole sheet of the add-on, including media queries and the script's inline styles)
   const gapIn = [];

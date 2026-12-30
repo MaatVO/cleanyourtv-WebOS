@@ -4,7 +4,8 @@ const http = require('http'),
   https = require('https'),
   fs = require('fs'),
   os = require('os'),
-  crypto = require('crypto');
+  crypto = require('crypto'),
+  { StringDecoder } = require('string_decoder');
 const nc = require('../../netcompat'),
   { URL, URLSearchParams } = nc;
 const manageUi = require('./manage');
@@ -70,7 +71,8 @@ function pruneState() {
 }
 // What the viewer chose to show, from the phone page (manage.js): categories hidden per kind (live channels, films, series), by
 // name because a provider's category ids change more often than its names; channels hidden by key; the order of the live categories;
-// whether new categories start hidden; and whether the guide opens on Favourites. rev counts the changes, so the TV page knows when
+// whether new categories start hidden; whether the guide opens on Favourites; whether the title channels are left out (clean); and
+// whether only favourites have a number (favNum). rev counts the changes, so the TV page knows when
 // to read its channels again.
 const KINDS = ['live', 'movie', 'series'];
 let manage = (o => {
@@ -78,6 +80,8 @@ let manage = (o => {
     rev: +o.rev || 0,
     hideCh: Array.isArray(o.hideCh) ? o.hideCh.filter(k => validKeyM(k)).slice(0, 20000) : [],
     startFav: !!o.startFav,
+    clean: !!o.clean,
+    favNum: !!o.favNum,
   };
   m.order = Array.isArray(o.order) ? o.order.filter(x => typeof x === 'string').slice(0, 5000) : [];
   // the parental PIN (salted hash) and the categories it locks
@@ -130,6 +134,17 @@ function hiddenTest(kind) {
     newHidden = m.autoHideNew && known.size > 0;
   return name => hide.has(name) || (newHidden && !known.has(name));
 }
+// A channel that is only a title between the others ("=== SPORT ===", "•●★---|FR| NEWS |FR|---★●•", "##### KIDS", "--------"): signs at
+// both ends, a long row of them in front, or nothing but signs. One sign is not enough: "|FR| 100%" or "E!" are channels.
+const SIGN = '[-_=~*#+.:<>/\\\\•●○★☆✦✪♣♦♥♠◆◇■□▪▫▬►◄▶◀▼▲─━═│┃║…·»«]',
+  TITLES = {
+    front: new RegExp('^\\s*' + SIGN + '\\s*' + SIGN),
+    end: new RegExp(SIGN + '\\s*' + SIGN + '\\s*$'),
+    row: new RegExp('^\\s*' + SIGN + '{4}'),
+    only: new RegExp('^(?:' + SIGN + '|[\\s|()\\[\\]])+$'),
+  };
+// one short test for each, so that a name of any length is read in no time
+const isTitle = name => (TITLES.front.test(name) && TITLES.end.test(name)) || TITLES.row.test(name) || TITLES.only.test(name);
 // the channels and categories the TV shows: hidden categories and channels left out, categories in the chosen order, numbers again
 // from 1 (number entry and zapping follow what is shown)
 function shownPlaylist(pl) {
@@ -144,7 +159,7 @@ function shownPlaylist(pl) {
   groups.sort((a, b) => r(a) - r(b) || gi[a] - gi[b]);
   const pos = {};
   groups.forEach((g, i) => (pos[g] = i));
-  const ch = pl.channels.filter(c => !hideCh.has(c.key) && !(c.cats.length && c.cats.every(hid)));
+  const ch = pl.channels.filter(c => !hideCh.has(c.key) && !(manage.clean && isTitle(c.name)) && !(c.cats.length && c.cats.every(hid)));
   // channels follow their category's place, keeping their own order inside it
   const cp = c => {
     let best = 1e9;
@@ -157,9 +172,21 @@ function shownPlaylist(pl) {
         .sort((a, b) => cp(a[0]) - cp(b[0]) || a[1] - b[1])
         .map(x => x[0])
     : ch;
-  return { groups, channels: sorted.map((c, i) => Object.assign({}, c, { num: i + 1 })) };
+  // a clean list also counts the TV channels without a gap: the radio stations between them come after
+  const list = manage.clean ? sorted.filter(c => !(c.fl & FL_RADIO)).concat(sorted.filter(c => c.fl & FL_RADIO)) : sorted;
+  return { groups, channels: list.map((c, i) => Object.assign({}, c, { num: i + 1 })) };
 }
 
+// a new favourite comes first; when the favourites have numbers it comes last, so the others keep theirs
+const addFav = key => (manage.favNum ? state.fav.push(key) : state.fav.unshift(key));
+// the favourites in another order. Only the order changes: what is no favourite is ignored, and one that was not named (hidden) stays,
+// at the end
+function orderFavs(keys) {
+  const names = Array.from(new Set(keys)).filter(k => state.fav.indexOf(k) >= 0);
+  state.fav = names.concat(state.fav.filter(k => names.indexOf(k) < 0));
+  saveState();
+  return true;
+}
 function changeState(b) {
   if (!b || typeof b !== 'object') return false;
   if (b.op === 'clear') {
@@ -168,10 +195,11 @@ function changeState(b) {
     saveState();
     return true;
   }
+  if (b.op === 'order') return Array.isArray(b.keys) && orderFavs(b.keys); // moved on the TV
   if (!validKey(b.key)) return false;
   if (b.op === 'fav') {
     state.fav = state.fav.filter(k => k !== b.key);
-    if (b.on) state.fav.unshift(b.key);
+    if (b.on) addFav(b.key);
   } else if (b.op === 'recent') {
     state.recent = [b.key].concat(state.recent.filter(k => k !== b.key)).slice(0, 30);
   } else if (b.op === 'failed') {
@@ -687,6 +715,66 @@ async function xtApi(x, action, extra) {
     throw new Error('the server did not answer the Xtream API');
   }
 }
+// The same for the long lists (every film of the account can be 50 MB): each entry is parsed when it has arrived and handed to keep(),
+// so neither the whole text nor every field of every entry is ever in memory. → what keep() gave, without the empty answers
+async function xtEach(x, action, keep) {
+  const s = await get(xtUrl(x, action));
+  return new Promise((res, rej) => {
+    const out = [],
+      dec = new StringDecoder('utf8'),
+      bad = () => {
+        over = true;
+        s.destroy();
+        rej(new Error('the server did not answer the Xtream API'));
+      };
+    let over = false,
+      head = '', // what came before the list opened
+      part = '', // the start of an entry that goes on in the next piece
+      depth = 0,
+      quoted = false,
+      escaped = false;
+    const read = t => {
+      let from = depth > 1 ? 0 : -1;
+      if (!depth && head.length < 1000) head += t;
+      for (let i = 0; i < t.length; i++) {
+        const c = t.charCodeAt(i);
+        if (quoted) {
+          if (escaped) escaped = false;
+          else if (c === 92) escaped = true;
+          else if (c === 34) quoted = false;
+        } else if (c === 34) quoted = true;
+        else if (c === 91 || c === 123) {
+          if (depth++ === 1) from = i;
+        } else if ((c === 93 || c === 125) && --depth === 1) {
+          const v = keep(JSON.parse(part + t.slice(from, i + 1)));
+          if (v) out.push(v);
+          part = '';
+          from = -1;
+        }
+      }
+      if (from >= 0) part += t.slice(from);
+    };
+    s.on('data', c => {
+      if (over) return;
+      try {
+        read(dec.write(c));
+      } catch (_) {
+        bad();
+      }
+    });
+    s.on('end', () => {
+      if (over) return;
+      if (depth || !/^\s*([[{]|null\s*$|false\s*$)/.test(head)) return bad();
+      over = true;
+      res(out);
+    });
+    s.on('error', rej);
+    s.on('aborted', () => rej(new Error('the connection was lost')));
+    s.on('close', () => {
+      if (!over) rej(new Error('the connection was closed'));
+    });
+  });
+}
 const arr = v => (Array.isArray(v) ? v : v && typeof v === 'object' ? Object.keys(v).map(k => v[k]) : []);
 const str = (v, n) =>
   String(v === null || v === undefined ? '' : v)
@@ -869,52 +957,101 @@ async function libList(x, kind, cat) {
 // start with the words first.
 const fold = s => {
   let t = String(s || '').toLowerCase();
+  if (/^[\x00-\x7f]*$/.test(t)) return t; // no accents: most titles, and a guide has many
   try {
     t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   } catch (_) {}
   return t;
 };
+// Search in the programme guide: what is on now or later on the channels that show, by the words of its title, in order of time. The
+// channels that share a guide count once. A big guide holds some 100,000 programmes, so the service answers others in between.
+// → [channel number, start, end, title, description]
+async function guideSearch(q, now) {
+  const words = fold(q).split(/\s+/).filter(Boolean),
+    guide = epg,
+    seen = new Set(),
+    out = [];
+  let n = 0;
+  if (!words.length || !guide || !playlist) return { items: [] };
+  for (const c of shownPlaylist(playlist).channels) {
+    const id = guideId(c);
+    if (c.fl & 8 || seen.has(id)) continue;
+    seen.add(id);
+    for (const p of guide.byId[id] || []) {
+      if (++n % 4000 === 0) await new Promise(r => setImmediate(r));
+      if (p[1] <= now) continue;
+      const title = fold(p[2]);
+      if (words.every(w => title.indexOf(w) >= 0)) out.push([c.num, p[0], p[1], p[2], p[3] || '']);
+    }
+  }
+  return { items: out.sort((a, b) => a[1] - b[1] || a[0] - b[0]).slice(0, 100) };
+}
+// the whole list, kept small: [id, name, folded name, cover, rating, year, file type, category id] (a big account lists tens
+// of thousands). It is let go when nobody searched for a while: it is by far the largest thing here. Two searches at once read
+// it once. Each entry is parsed as it arrives (xtEach), so the whole text and every field are never in memory.
+const LIB_ALL_MS = 3 * 60 * 1000,
+  libReading = {},
+  libTimer = {};
+function libAll(x, k) {
+  const key = k + ':all',
+    was = libReading[key],
+    share = sharer();
+  if (was && was.source === source) return was.p;
+  const p = libCached(key, () =>
+    xtEach(x, k === 'series' ? 'get_series' : 'get_vod_streams', s =>
+      s && s.name && (k === 'series' ? s.series_id : s.stream_id) !== undefined
+        ? [
+            String(k === 'series' ? s.series_id : s.stream_id),
+            str(s.name),
+            fold(str(s.name)),
+            str(k === 'series' ? s.cover : s.stream_icon, 500),
+            share(rateOf(s.rating)),
+            share(yearOf(k === 'series' ? s.releaseDate || s.release_date || s.year : s.year || s.releasedate || s.name)),
+            share(str(s.container_extension, 8).replace(/[^a-z0-9]/gi, '') || 'mp4'),
+            share(catOf(s)),
+          ]
+        : null
+    )
+  );
+  const me = (libReading[key] = { source, p });
+  const done = () => {
+    if (libReading[key] === me) delete libReading[key];
+    clearTimeout(libTimer[key]);
+    libTimer[key] = setTimeout(() => delete libCache[key], LIB_ALL_MS);
+    libTimer[key].unref();
+  };
+  p.then(done, done);
+  return p;
+}
+// what the viewer may see of that list: not the hidden categories, nor the locked ones until the PIN is given
+async function libShown(x, kind, unlocked) {
+  const catName = {},
+    mk = kind === 'series' ? 'series' : 'movie',
+    hid = hiddenTest(mk),
+    locked = manage.pin && !unlocked ? new Set(manage[mk].lock) : null;
+  (await libList(x, kind, '')).cats.forEach(c => (catName[c[0]] = c[1]));
+  return s => {
+    const cn = catName[s[7]];
+    return !(cn && (hid(cn) || (locked && locked.has(cn))));
+  };
+}
+const libFound = (x, k, s) => [s[0], s[1], s[3], s[4], s[5], k === 'series' ? '' : xtStream(x, 'movie', s[0], s[6])];
 async function libSearch(x, kind, q, unlocked) {
   const k = kind === 'series' ? 'series' : 'vod',
     words = fold(q).split(/\s+/).filter(Boolean);
   if (!words.length) return { items: [] };
-  // kept small: [id, name, folded name, cover, rating, year, file type, category id] (a big account lists tens of thousands)
-  const all = await libCached(k + ':all', async () =>
-    arr(await xtApi(x, k === 'series' ? 'get_series' : 'get_vod_streams'))
-      .filter(s => s && s.name && (k === 'series' ? s.series_id : s.stream_id) !== undefined)
-      .map(s => [
-        String(k === 'series' ? s.series_id : s.stream_id),
-        str(s.name),
-        fold(s.name),
-        str(k === 'series' ? s.cover : s.stream_icon, 500),
-        rateOf(s.rating),
-        yearOf(k === 'series' ? s.releaseDate || s.release_date || s.year : s.year || s.releasedate || s.name),
-        str(s.container_extension, 8).replace(/[^a-z0-9]/gi, '') || 'mp4',
-        catOf(s),
-      ])
-  );
-  const cats = (await libList(x, kind, '')).cats,
-    catName = {};
-  cats.forEach(c => (catName[c[0]] = c[1]));
-  const mk = kind === 'series' ? 'series' : 'movie',
-    hid = hiddenTest(mk),
-    locked = manage.pin && !unlocked ? new Set(manage[mk].lock) : null; // locked categories stay out until the PIN is given
+  const all = await libAll(x, k),
+    shows = await libShown(x, kind, unlocked);
   const out = [];
   for (const s of all) {
-    if (!words.every(w => s[2].indexOf(w) >= 0)) continue;
-    const cn = catName[s[7]];
-    if (cn && (hid(cn) || (locked && locked.has(cn)))) continue;
+    if (!words.every(w => s[2].indexOf(w) >= 0) || !shows(s)) continue;
     out.push([s[2].indexOf(words[0]) === 0 ? 0 : 1, s]);
     if (out.length > 2000) break;
   }
   out.sort((a, b) => a[0] - b[0]);
-  return {
-    items: out
-      .slice(0, 60)
-      .map(o => [o[1][0], o[1][1], o[1][3], o[1][4], o[1][5], k === 'series' ? '' : xtStream(x, 'movie', o[1][0], o[1][6])]),
-  };
+  return { items: out.slice(0, 60).map(o => libFound(x, k, o[1])) };
 }
-// A film: {plot, genre, year, duration, cover}. A series: the same and its episodes as [season, number, title, url, plot, duration].
+// A film: {plot, genre, year, duration, cover, back}. A series: the same and its episodes as [season, number, title, url, plot, duration].
 async function libInfo(x, kind, id) {
   const series = kind === 'series';
   return libCached((series ? 'si:' : 'vi:') + id, async () => {
@@ -926,6 +1063,7 @@ async function libInfo(x, kind, id) {
       year: yearOf(i.releasedate || i.releaseDate || i.release_date || i.year),
       duration: str(i.duration, 20),
       cover: str(i.movie_image || i.cover_big || i.cover, 500),
+      back: str(Array.isArray(i.backdrop_path) ? i.backdrop_path[0] : i.backdrop_path, 500), // a wide picture
     };
     if (series) {
       const eps = [];
@@ -1413,8 +1551,15 @@ async function manageData() {
     const lock = new Set(manage[kind].lock);
     return names.map(n => [n, (cnt && cnt[n]) || 0, (rad && rad[n]) || 0, hid(n), !known.has(n), lock.has(n)]);
   };
+  const byKey = {};
+  shownPlaylist(pl).channels.forEach(c => (byKey[c.key] = c));
   const out = {
     startFav: manage.startFav,
+    clean: manage.clean,
+    favNum: manage.favNum,
+    titles: pl.channels.filter(c => isTitle(c.name)).map(c => c.name), // what clean leaves out
+    // the favourites that show, in their order: [key, name, logo, radio]
+    favs: state.fav.filter(k => byKey[k]).map(k => [k, byKey[k].name, byKey[k].logo || '', !!(byKey[k].fl & FL_RADIO)]),
     pin: !!manage.pin,
     lib: xtOn(),
     live: { autoHideNew: manage.live.autoHideNew, items: rows('live', liveNames, count, radio) },
@@ -1452,6 +1597,9 @@ function manageSet(o) {
   if (!o || typeof o !== 'object') return 'bad request';
   const strs = a => Array.isArray(a) && a.every(x => typeof x === 'string' && x.length <= 300);
   if (typeof o.startFav === 'boolean') manage.startFav = o.startFav;
+  else if (typeof o.clean === 'boolean') manage.clean = o.clean;
+  else if (typeof o.favNum === 'boolean') manage.favNum = o.favNum;
+  else if (strs(o.favOrder)) orderFavs(o.favOrder);
   else if (typeof o.pin === 'string') {
     // the count of wrong tries belongs to a PIN: it starts again when there was none (a count left from before must not lock the next one)
     if (o.pin === '' || !manage.pin) {
@@ -1551,6 +1699,7 @@ async function handle(req, res, u, body) {
       return json({ error: e.message }, 502);
     }
   }
+  if (u === '/api/live/search') return json(await guideSearch(String(q.get('q') || '').slice(0, 80), Math.floor(Date.now() / 1000)));
   if (u === '/api/live/lib/search') {
     const x = xtOn() && xtreamOf(settings.playlistUrl),
       qq = String(q.get('q') || '').slice(0, 80);
@@ -1590,6 +1739,7 @@ async function handle(req, res, u, body) {
             lib: xtOn(),
             rev: manage.rev,
             startFav: manage.startFav,
+            favNum: manage.favNum,
             locks: locksOf(),
             groups: shown.groups,
             channels: shown.channels.map(c => [
@@ -1614,11 +1764,20 @@ async function handle(req, res, u, body) {
     );
   }
   if (u === '/api/live/epg') {
+    // with from and to (seconds): every programme that is on between them, for the time grid
     const out = {},
-      now = Math.floor(Date.now() / 1000);
+      now = Math.floor(Date.now() / 1000),
+      from = parseInt(q.get('from'), 10),
+      to = parseInt(q.get('to'), 10),
+      span = q.get('from') !== null || q.get('to') !== null;
+    if (span && !(from > 0 && to > from && to - from <= 72 * 3600)) return json({ error: 'bad request' }, 400);
     for (const id of (q.get('ids') || '').split(',').filter(Boolean).slice(0, 60)) {
       const list = epg && epg.byId[id];
       if (!list) continue;
+      if (span) {
+        out[id] = { list: list.filter(p => p[1] > from && p[0] < to) };
+        continue;
+      }
       const i = list.findIndex(p => p[1] > now);
       if (i < 0) continue;
       if (q.get('full')) out[id] = { list: list.slice(i, i + 8) };
@@ -1888,5 +2047,7 @@ module.exports = {
   xtTimeshift,
   xtOffset,
   xtStreamId,
+  xtEach,
+  isTitle,
   manageSet,
 };
